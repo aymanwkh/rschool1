@@ -2,13 +2,16 @@ import { Form, redirect, useActionData, useNavigation } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import {
   Container,
-  Box,
   Paper,
-  Typography,
-  TextField,
+  Title,
+  TextInput,
+  PasswordInput,
   Button,
   Alert,
-} from '@mui/material';
+  Stack,
+  Center,
+} from '@mantine/core';
+import { IconAlertCircle } from '@tabler/icons-react';
 import bcrypt from 'bcryptjs';
 import { db } from '../db.server';
 import { createUserSession, getUserSession } from '../session.server';
@@ -49,56 +52,39 @@ export default function LoginPage() {
   const isSubmitting = navigation.state === 'submitting';
 
   return (
-    <Container maxWidth="xs">
-      <Box
-        sx={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}
-      >
-        <Paper elevation={3} sx={{ p: 4, width: '100%' }}>
-          <Typography variant="h5" component="h1" gutterBottom align="center">
+    <Container size="xs">
+      <Center mih="100vh">
+        <Paper shadow="md" p="xl" radius="md" withBorder w="100%">
+          <Title order={2} ta="center" mb="lg">
             تسجيل الدخول
-          </Typography>
+          </Title>
 
           {actionData?.error && (
-            <Alert severity="error" sx={{ mb: 2 }}>
+            <Alert icon={<IconAlertCircle size={16} />} color="red" mb="md">
               {actionData.error}
             </Alert>
           )}
 
           <Form method="post">
-            <TextField
-              name="username"
-              label="اسم المستخدم"
-              fullWidth
-              margin="normal"
-              required
-              autoFocus
-            />
-            <TextField
-              name="password"
-              label="كلمة المرور"
-              type="password"
-              fullWidth
-              margin="normal"
-              required
-            />
-            <Button
-              type="submit"
-              variant="contained"
-              fullWidth
-              size="large"
-              disabled={isSubmitting}
-              sx={{ mt: 3 }}
-            >
-              {isSubmitting ? 'جاري الدخول...' : 'دخول'}
-            </Button>
+            <Stack gap="md">
+              <TextInput
+                name="username"
+                label="اسم المستخدم"
+                required
+                autoFocus
+              />
+              <PasswordInput
+                name="password"
+                label="كلمة المرور"
+                required
+              />
+              <Button type="submit" fullWidth mt="sm" loading={isSubmitting}>
+                دخول
+              </Button>
+            </Stack>
           </Form>
         </Paper>
-      </Box>
+      </Center>
     </Container>
   );
 }

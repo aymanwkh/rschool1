@@ -2,24 +2,27 @@ import { useState, useEffect } from 'react';
 import { Form, useLoaderData, useActionData, useSubmit } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import {
-  AppBar,
-  Toolbar,
-  Typography,
-  IconButton,
+  AppShell,
+  Group,
+  Title,
+  Text,
+  ActionIcon,
   Menu,
-  MenuItem,
   Container,
   Paper,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  TextField,
+  Modal,
+  PasswordInput,
   Button,
   Alert,
-  Box,
-} from '@mui/material';
-import AccountCircle from '@mui/icons-material/AccountCircle';
+  Stack,
+} from '@mantine/core';
+import {
+  IconUserCircle,
+  IconKey,
+  IconLogout,
+  IconAlertCircle,
+  IconCheck,
+} from '@tabler/icons-react';
 import bcrypt from 'bcryptjs';
 import { db } from '../db.server';
 import { requireUserId, logout } from '../session.server';
@@ -81,128 +84,109 @@ export default function DashboardPage() {
   const actionData = useActionData<typeof action>();
   const submit = useSubmit();
 
-  const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
-  const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
 
-  // Close dialog automatically on successful password change
   useEffect(() => {
     if (actionData?.success) {
-      setPasswordDialogOpen(false);
+      setPasswordModalOpen(false);
     }
   }, [actionData]);
 
-  const handleMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
-    setAnchorEl(event.currentTarget);
-  };
-
-  const handleMenuClose = () => {
-    setAnchorEl(null);
-  };
-
-  const handleOpenPasswordDialog = () => {
-    handleMenuClose();
-    setPasswordDialogOpen(true);
-  };
-
   const handleLogout = () => {
-    handleMenuClose();
     submit({ intent: 'logout' }, { method: 'post' });
   };
 
   return (
-    <Box sx={{ flexGrow: 1 }}>
+    <AppShell header={{ height: 60 }} padding="md">
       {/* Top App Bar */}
-      <AppBar position="static">
-        <Toolbar>
-          <Typography variant="h6" component="div" sx={{ flexGrow: 1 }}>
-            اسم التطبيق
-          </Typography>
+      <AppShell.Header>
+        <Group h="100%" px="md" justify="space-between">
+          <Title order={4}>اسم التطبيق</Title>
 
-          <Typography variant="body2" sx={{ mx: 1 }}>
-            {user.username}
-          </Typography>
+          <Group gap="xs">
+            <Text size="sm">{user.username}</Text>
 
-          <IconButton
-            size="large"
-            color="inherit"
-            onClick={handleMenuOpen}
-            aria-label="حساب المستخدم"
-          >
-            <AccountCircle />
-          </IconButton>
+            <Menu shadow="md" width={200} position="bottom-end">
+              <Menu.Target>
+                <ActionIcon variant="subtle" size="lg" aria-label="حساب المستخدم">
+                  <IconUserCircle size={26} />
+                </ActionIcon>
+              </Menu.Target>
 
-          <Menu
-            anchorEl={anchorEl}
-            open={Boolean(anchorEl)}
-            onClose={handleMenuClose}
-            anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
-            transformOrigin={{ vertical: 'top', horizontal: 'left' }}
-          >
-            <MenuItem onClick={handleOpenPasswordDialog}>تغيير كلمة المرور</MenuItem>
-            <MenuItem onClick={handleLogout}>تسجيل الخروج</MenuItem>
-          </Menu>
-        </Toolbar>
-      </AppBar>
+              <Menu.Dropdown>
+                <Menu.Item
+                  leftSection={<IconKey size={16} />}
+                  onClick={() => setPasswordModalOpen(true)}
+                >
+                  تغيير كلمة المرور
+                </Menu.Item>
+                <Menu.Item
+                  color="red"
+                  leftSection={<IconLogout size={16} />}
+                  onClick={handleLogout}
+                >
+                  تسجيل الخروج
+                </Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          </Group>
+        </Group>
+      </AppShell.Header>
 
       {/* Main Content */}
-      <Container maxWidth="md" sx={{ mt: 4 }}>
-        {actionData?.success && (
-          <Alert severity="success" sx={{ mb: 2 }}>
-            {actionData.success}
-          </Alert>
-        )}
+      <AppShell.Main>
+        <Container size="md" mt="md">
+          {actionData?.success && (
+            <Alert icon={<IconCheck size={16} />} color="green" mb="md">
+              {actionData.success}
+            </Alert>
+          )}
 
-        <Paper sx={{ p: 4 }}>
-          <Typography variant="h5" gutterBottom>
-            لوحة التحكم
-          </Typography>
-          <Typography variant="body1">
-            مرحباً بكم، {user.username}!... تم تسجيل دخولك بنجاح.
-          </Typography>
-        </Paper>
-      </Container>
+          <Paper shadow="xs" p="xl" withBorder>
+            <Title order={3} mb="sm">
+              لوحة التحكم
+            </Title>
+            <Text>
+              مرحباً بك، {user.username}! تم تسجيل دخولك بنجاح.
+            </Text>
+          </Paper>
+        </Container>
+      </AppShell.Main>
 
-      {/* Change Password Dialog */}
-      <Dialog
-        open={passwordDialogOpen}
-        onClose={() => setPasswordDialogOpen(false)}
-        fullWidth
-        maxWidth="xs"
+      {/* Change Password Modal */}
+      <Modal
+        opened={passwordModalOpen}
+        onClose={() => setPasswordModalOpen(false)}
+        title="تغيير كلمة المرور"
+        centered
       >
         <Form method="post">
           <input type="hidden" name="intent" value="changePassword" />
-          <DialogTitle>تغيير كلمة المرور</DialogTitle>
-          <DialogContent>
+          <Stack gap="md">
             {actionData?.error && (
-              <Alert severity="error" sx={{ mb: 2 }}>
+              <Alert icon={<IconAlertCircle size={16} />} color="red">
                 {actionData.error}
               </Alert>
             )}
-            <TextField
+            <PasswordInput
               name="currentPassword"
               label="كلمة المرور الحالية"
-              type="password"
-              fullWidth
-              margin="normal"
               required
             />
-            <TextField
+            <PasswordInput
               name="newPassword"
               label="كلمة المرور الجديدة"
-              type="password"
-              fullWidth
-              margin="normal"
               required
             />
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setPasswordDialogOpen(false)}>إلغاء</Button>
-            <Button type="submit" variant="contained">
-              حفظ
-            </Button>
-          </DialogActions>
+            <Group justify="flex-end" mt="sm">
+              <Button variant="default" onClick={() => setPasswordModalOpen(false)}>
+                إلغاء
+              </Button>
+              <Button type="submit">حفظ</Button>
+            </Group>
+          </Stack>
         </Form>
-      </Dialog>
-    </Box>
+      </Modal>
+    </AppShell>
   );
 }
