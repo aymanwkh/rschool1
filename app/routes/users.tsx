@@ -19,6 +19,7 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
+import { confirm } from '~/components/confirmation';
 import {
   IconEdit,
   IconPlus,
@@ -62,7 +63,7 @@ export default function UsersPage() {
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure(false);
-  const [modalMode, setModalMode] = useState<'create' | 'edit' | 'delete'>('create');
+  const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [selectedUser, setSelectedUser] = useState<DirectoryUser | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -96,12 +97,6 @@ export default function UsersPage() {
     openModal();
   }
 
-  function startDelete(user: DirectoryUser) {
-    setModalMode('delete');
-    setSelectedUser(user);
-    openModal();
-  }
-
   function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const updatedUser: DirectoryUser = {
@@ -122,10 +117,17 @@ export default function UsersPage() {
     closeModal();
   }
 
-  function handleDelete() {
-    if (!selectedUser) return;
-    setUsers((current) => current.filter((user) => user.id !== selectedUser.id));
-    closeModal();
+  async function startDelete(user: DirectoryUser) {
+    const confirmed = await confirm({
+      title: 'حذف المستخدم',
+      message: <>هل تريد حذف حساب <strong>{user.name}</strong>؟ لا يمكن التراجع عن هذا الإجراء.</>,
+      confirmLabel: 'حذف المستخدم',
+      tone: 'danger',
+    });
+
+    if (confirmed) {
+      setUsers((current) => current.filter((currentUser) => currentUser.id !== user.id));
+    }
   }
 
   return (
@@ -241,39 +243,29 @@ export default function UsersPage() {
       <Modal
         opened={modalOpened}
         onClose={closeModal}
-        title={modalMode === 'delete' ? 'حذف المستخدم' : modalMode === 'edit' ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد'}
+        title={modalMode === 'edit' ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد'}
         centered
         size="md"
       >
-        {modalMode === 'delete' ? (
+        <form onSubmit={handleSave}>
           <Stack gap="md">
-            <Text size="sm">هل تريد حذف حساب <Text component="span" fw={600}>{selectedUser?.name}</Text>؟ لا يمكن التراجع عن هذا الإجراء.</Text>
-            <Group justify="flex-start">
-              <Button color="red" leftSection={<IconTrash size={16} />} onClick={handleDelete}>حذف المستخدم</Button>
+            <TextInput label="الاسم الكامل" placeholder="مثال: أحمد محمد" value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
+            <TextInput label="البريد الإلكتروني" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
+            <Text size="sm" fw={500} mb={-10}>الدور</Text>
+            <select
+              aria-label="دور المستخدم"
+              value={role}
+              onChange={(event) => setRole(event.currentTarget.value as UserRole)}
+              style={{ height: 38, padding: '0 12px', border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, background: 'var(--mantine-color-body)', color: 'var(--mantine-color-text)', font: 'inherit' }}
+            >
+              {ROLES.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+            <Group justify="flex-start" mt="sm">
+              <Button type="submit">{modalMode === 'edit' ? 'حفظ التعديلات' : 'إضافة المستخدم'}</Button>
               <Button variant="default" onClick={closeModal}>إلغاء</Button>
             </Group>
           </Stack>
-        ) : (
-          <form onSubmit={handleSave}>
-            <Stack gap="md">
-              <TextInput label="الاسم الكامل" placeholder="مثال: أحمد محمد" value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
-              <TextInput label="البريد الإلكتروني" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
-              <Text size="sm" fw={500} mb={-10}>الدور</Text>
-              <select
-                aria-label="دور المستخدم"
-                value={role}
-                onChange={(event) => setRole(event.currentTarget.value as UserRole)}
-                style={{ height: 38, padding: '0 12px', border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, background: 'var(--mantine-color-body)', color: 'var(--mantine-color-text)', font: 'inherit' }}
-              >
-                {ROLES.map((option) => <option key={option} value={option}>{option}</option>)}
-              </select>
-              <Group justify="flex-start" mt="sm">
-                <Button type="submit">{modalMode === 'edit' ? 'حفظ التعديلات' : 'إضافة المستخدم'}</Button>
-                <Button variant="default" onClick={closeModal}>إلغاء</Button>
-              </Group>
-            </Stack>
-          </form>
-        )}
+        </form>
       </Modal>
     </Stack>
   );
