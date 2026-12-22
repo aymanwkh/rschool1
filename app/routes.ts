@@ -3,5 +3,8 @@ import { type RouteConfig, index, route } from '@react-router/dev/routes';
 export default [
   index('routes/login.tsx'),
   route('login', 'routes/login.tsx', { id: 'login-route' }),
-  route('dashboard', 'routes/dashboard.tsx'),
+  route('dashboard', 'routes/dashboard.tsx', [
+    index('routes/users.tsx'),
+    route('users', 'routes/users.tsx', { id: 'dashboard-users-route' }),
+  ]),
 ] satisfies RouteConfig;
