@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Form, Link, Outlet, useLocation } from 'react-router';
+import type { ActionFunctionArgs } from 'react-router';
+import { logout } from '../session.server';
 import { Avatar, AvatarFallback } from '~/components/ui/avatar';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
@@ -22,6 +24,10 @@ import {
   IconSearch,
   IconX,
 } from '@tabler/icons-react';
+
+export async function action({ request }: ActionFunctionArgs) {
+  return logout(request);
+}
 
 interface NavItem {
   label: string;
@@ -181,10 +187,12 @@ export default function DashboardLayout() {
                 تغيير كلمة المرور
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <Form method="post" action="/logout">
+              <Form method="post">
                 <DropdownMenuItem
+                  className="w-full"
                   variant="destructive"
                   render={<button type="submit" />}
+                  nativeButton
                 >
                   <IconLogout />
                   تسجيل الخروج

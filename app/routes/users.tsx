@@ -35,7 +35,7 @@ import {
   TableRow,
 } from '~/components/ui/table';
 import { confirm } from '~/components/confirmation';
-import { db, type DirectoryUserRole, type DirectoryUserStatus } from '../db.server';
+import { db, type UserRole, type UserStatus } from '../db.server';
 import { requireUserId } from '../session.server';
 import {
   IconEdit,
@@ -48,49 +48,48 @@ import {
   IconUsers,
 } from '@tabler/icons-react';
 
-interface DirectoryUser {
+interface User {
   id: number;
   name: string;
   email: string;
-  role: DirectoryUserRole;
-  status: DirectoryUserStatus;
+  role: UserRole;
+  status: UserStatus;
 }
 
 const PAGE_SIZE = 6;
-const ROLES: DirectoryUserRole[] = ['super_admin', 'admin', 'editor', 'viewer'];
-const ROLE_LABELS: Record<DirectoryUserRole, string> = {
+const ROLES: UserRole[] = ['super_admin', 'admin', 'editor', 'viewer'];
+const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'مدير النظام',
   admin: 'مدير',
   editor: 'محرر',
   viewer: 'مشاهد',
 };
-const STATUS_LABELS: Record<DirectoryUserStatus, string> = {
+const STATUS_LABELS: Record<UserStatus, string> = {
   active: 'نشط',
   suspended: 'موقوف',
 };
 const ROLE_SET = new Set<string>(ROLES);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-function isDirectoryUserRole(value: unknown): value is DirectoryUserRole {
+function isUserRole(value: unknown): value is UserRole {
   return typeof value === 'string' && ROLE_SET.has(value);
 }
 
-function isDirectoryUser(user: {
+function isUser(user: {
   id: number;
   name: string | null;
   email: string | null;
-  role: DirectoryUserRole | null;
-  status: DirectoryUserStatus | null;
-}): user is DirectoryUser {
+  role: UserRole | null;
+  status: UserStatus | null;
+}): user is User {
   return user.name !== null
     && user.email !== null
     && user.role !== null
     && user.status !== null;
 }
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  await requireUserId(request);
-  const users = await db
+async function retrieveUsers(search: string, page: number) {
+  const allRows = await db
     .selectFrom('users')
     .select(['id', 'name', 'email', 'role', 'status'])
     .where('name', 'is not', null)
@@ -99,13 +98,51 @@ export async function loader({ request }: LoaderFunctionArgs) {
     .where('status', 'is not', null)
     .orderBy('id', 'desc')
     .execute();
-  return users.filter(isDirectoryUser);
+
+  const users = allRows.filter(isUser);
+  const query = search.trim().toLocaleLowerCase();
+  const filteredUsers = query
+    ? users.filter((user) =>
+        [user.name, user.email, ROLE_LABELS[user.role], STATUS_LABELS[user.status]]
+          .some((value) => value.toLocaleLowerCase().includes(query)),
+      )
+    : users;
+
+  return {
+    users: filteredUsers.slice(0, PAGE_SIZE * page),
+    total: filteredUsers.length,
+    userCount: users.length,
+    page,
+    search,
+    activeCount: users.filter((user) => user.status === 'active').length,
+    inactiveCount: users.filter((user) => user.status === 'suspended').length,
+    administratorCount: users.filter((user) =>
+      user.role === 'super_admin' || user.role === 'admin',
+    ).length,
+  };
+}
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  await requireUserId(request);
+
+  return retrieveUsers('', 1);
 }
 
 export async function action({ request }: ActionFunctionArgs) {
   await requireUserId(request);
   const formData = await request.formData();
   const intent = formData.get('intent');
+
+  if (intent === 'retrieve') {
+    const searchValue = formData.get('search');
+    const pageValue = formData.get('page');
+    const search = typeof searchValue === 'string' ? searchValue.trim() : '';
+    const requestedPage = typeof pageValue === 'string' ? Number(pageValue) : 1;
+    const page = Number.isSafeInteger(requestedPage) && requestedPage > 0
+      ? requestedPage
+      : 1;
+    return retrieveUsers(search, page);
+  }
 
   if (intent === 'delete') {
     const idValue = formData.get('id');
@@ -136,7 +173,7 @@ export async function action({ request }: ActionFunctionArgs) {
   const name = typeof nameValue === 'string' ? nameValue.trim() : '';
   const email = typeof emailValue === 'string' ? emailValue.trim() : '';
 
-  if (!name || !email || !isDirectoryUserRole(roleValue)) {
+  if (!name || !email || !isUserRole(roleValue)) {
     return { error: 'يرجى إدخال الاسم والبريد الإلكتروني واختيار دور صالح.' };
   }
   if (!EMAIL_PATTERN.test(email)) {
@@ -188,19 +225,29 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function UsersPage() {
-  const users = useLoaderData<typeof loader>();
+  const loaderData = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
+  const retrieveData = actionData && 'users' in actionData ? actionData : null;
+  const {
+    users,
+    total,
+    userCount,
+    page,
+    search: serverSearch,
+    activeCount,
+    inactiveCount,
+    administratorCount,
+  } = retrieveData ?? loaderData;
   const navigation = useNavigation();
   const submit = useSubmit();
   const isSubmitting = navigation.state === 'submitting';
-  const [search, setSearch] = useState('');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [search, setSearch] = useState(serverSearch);
   const [modalOpened, setModalOpened] = useState(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
-  const [selectedUser, setSelectedUser] = useState<DirectoryUser | null>(null);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<DirectoryUserRole>('viewer');
+  const [role, setRole] = useState<UserRole>('viewer');
 
   useEffect(() => {
     if (actionData && 'ok' in actionData && actionData.intent !== 'delete') {
@@ -208,15 +255,9 @@ export default function UsersPage() {
     }
   }, [actionData]);
 
-  const query = search.trim().toLocaleLowerCase();
-  const filteredUsers = users.filter((user) =>
-    [user.name, user.email, ROLE_LABELS[user.role], STATUS_LABELS[user.status]]
-      .some((value) => value.toLocaleLowerCase().includes(query)),
-  );
-  const visibleUsers = filteredUsers.slice(0, visibleCount);
-  const activeCount = users.filter((user) => user.status === 'active').length;
-  const inactiveCount = users.length - activeCount;
-  const administratorCount = users.filter((user) => user.role === 'super_admin' || user.role === 'admin').length;
+  useEffect(() => {
+    setSearch(serverSearch);
+  }, [serverSearch]);
 
   function startCreate() {
     setModalMode('create');
@@ -227,7 +268,7 @@ export default function UsersPage() {
     setModalOpened(true);
   }
 
-  function startEdit(user: DirectoryUser) {
+  function startEdit(user: User) {
     setModalMode('edit');
     setSelectedUser(user);
     setName(user.name);
@@ -236,7 +277,7 @@ export default function UsersPage() {
     setModalOpened(true);
   }
 
-  async function startDelete(user: DirectoryUser) {
+  async function startDelete(user: User) {
     const confirmed = await confirm({
       title: 'حذف المستخدم',
       message: <>هل تريد حذف حساب <strong>{user.name}</strong>؟ لا يمكن التراجع عن هذا الإجراء.</>,
@@ -275,7 +316,7 @@ export default function UsersPage() {
       )}
 
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="ملخص المستخدمين">
-        <SummaryItem label="إجمالي المستخدمين" value={users.length} icon={<IconUsers />} />
+        <SummaryItem label="إجمالي المستخدمين" value={userCount} icon={<IconUsers />} />
         <SummaryItem label="حسابات نشطة" value={activeCount} icon={<IconUserCheck />} />
         <SummaryItem label="حسابات موقوفة" value={inactiveCount} icon={<IconUserOff />} />
         <SummaryItem label="مديرون" value={administratorCount} icon={<IconShieldCheck />} />
@@ -295,8 +336,9 @@ export default function UsersPage() {
               className="ps-9"
               value={search}
               onChange={(event) => {
-                setSearch(event.currentTarget.value);
-                setVisibleCount(PAGE_SIZE);
+                const value = event.currentTarget.value;
+                setSearch(value);
+                submit({ intent: 'retrieve', search: value, page: '1' }, { method: 'post' });
               }}
             />
           </div>
@@ -313,7 +355,7 @@ export default function UsersPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleUsers.map((user) => (
+              {users.map((user) => (
                 <TableRow key={user.id}>
                   <TableCell>
                     <div className="flex items-center gap-3">
@@ -361,7 +403,7 @@ export default function UsersPage() {
                   </TableCell>
                 </TableRow>
               ))}
-              {visibleUsers.length === 0 && (
+              {users.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={4} className="py-10 text-center text-muted-foreground">
                     لا توجد نتائج مطابقة لبحثك.
@@ -373,12 +415,12 @@ export default function UsersPage() {
         </CardContent>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3 text-xs text-muted-foreground">
-          <span>عرض {visibleUsers.length} من {filteredUsers.length} مستخدم</span>
-          {visibleUsers.length < filteredUsers.length && (
+          <span>عرض {users.length} من {total} مستخدم</span>
+          {users.length < total && (
             <Button
               variant="ghost"
               size="sm"
-              onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+              onClick={() => submit({ intent: 'retrieve', search, page: String(page + 1) }, { method: 'post' })}
             >
               تحميل المزيد
             </Button>
@@ -430,7 +472,7 @@ export default function UsersPage() {
                 className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
                 value={role}
                 onChange={(event) => {
-                  if (isDirectoryUserRole(event.currentTarget.value)) {
+                  if (isUserRole(event.currentTarget.value)) {
                     setRole(event.currentTarget.value);
                   }
                 }}
