@@ -24,8 +24,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '~/components/ui/dialog';
+import { Calendar } from '~/components/ui/calendar';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover';
 import {
   Table,
   TableBody,
@@ -37,7 +39,11 @@ import {
 import { confirm } from '~/components/confirmation';
 import { db, type UserRole, type UserStatus } from '../db.server';
 import { requireUserId } from '../session.server';
+import { Combobox } from '@base-ui/react/combobox';
 import {
+  IconCheck,
+  IconCalendar,
+  IconChevronDown,
   IconEdit,
   IconPlus,
   IconSearch,
@@ -54,6 +60,7 @@ interface User {
   email: string;
   role: UserRole;
   status: UserStatus;
+  birth_date: string | null;
 }
 
 const PAGE_SIZE = 6;
@@ -70,6 +77,30 @@ const STATUS_LABELS: Record<UserStatus, string> = {
 };
 const ROLE_SET = new Set<string>(ROLES);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+function formatBirthDate(value: string | null) {
+  if (!value) return 'غير محدد';
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('ar', { dateStyle: 'medium' }).format(date);
+}
+
+function isValidDate(value: string) {
+  if (!DATE_PATTERN.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year
+    && date.getUTCMonth() === month - 1
+    && date.getUTCDate() === day;
+}
+
+function dateToIso(value: Date) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, '0');
+  const day = String(value.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
 
 function isUserRole(value: unknown): value is UserRole {
   return typeof value === 'string' && ROLE_SET.has(value);
@@ -81,6 +112,7 @@ function isUser(user: {
   email: string | null;
   role: UserRole | null;
   status: UserStatus | null;
+  birth_date: string | null;
 }): user is User {
   return user.name !== null
     && user.email !== null
@@ -91,7 +123,7 @@ function isUser(user: {
 async function retrieveUsers(search: string, page: number) {
   const allRows = await db
     .selectFrom('users')
-    .select(['id', 'name', 'email', 'role', 'status'])
+    .select(['id', 'name', 'email', 'role', 'status', 'birth_date'])
     .where('name', 'is not', null)
     .where('email', 'is not', null)
     .where('role', 'is not', null)
@@ -103,8 +135,8 @@ async function retrieveUsers(search: string, page: number) {
   const query = search.trim().toLocaleLowerCase();
   const filteredUsers = query
     ? users.filter((user) =>
-        [user.name, user.email, ROLE_LABELS[user.role], STATUS_LABELS[user.status]]
-          .some((value) => value.toLocaleLowerCase().includes(query)),
+        [user.name, user.email, ROLE_LABELS[user.role], STATUS_LABELS[user.status], user.birth_date]
+          .some((value) => value?.toLocaleLowerCase().includes(query)),
       )
     : users;
 
@@ -170,14 +202,19 @@ export async function action({ request }: ActionFunctionArgs) {
   const nameValue = formData.get('name');
   const emailValue = formData.get('email');
   const roleValue = formData.get('role');
+  const birthDateValue = formData.get('birthDate');
   const name = typeof nameValue === 'string' ? nameValue.trim() : '';
   const email = typeof emailValue === 'string' ? emailValue.trim() : '';
+  const birthDate = typeof birthDateValue === 'string' ? birthDateValue.trim() : '';
 
   if (!name || !email || !isUserRole(roleValue)) {
     return { error: 'يرجى إدخال الاسم والبريد الإلكتروني واختيار دور صالح.' };
   }
   if (!EMAIL_PATTERN.test(email)) {
     return { error: 'يرجى إدخال عنوان بريد إلكتروني صالح.' };
+  }
+  if (birthDate && !isValidDate(birthDate)) {
+    return { error: 'يرجى إدخال تاريخ ميلاد صالح.' };
   }
 
   if (intent === 'edit') {
@@ -198,7 +235,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
     const result = await db
       .updateTable('users')
-      .set({ name, email, role: roleValue })
+      .set({ name, email, role: roleValue, birth_date: birthDate || null })
       .where('id', '=', id)
       .where('name', 'is not', null)
       .executeTakeFirst();
@@ -217,7 +254,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
     await db
       .insertInto('users')
-      .values({ name, email, role: roleValue, status: 'active' })
+      .values({ name, email, role: roleValue, status: 'active', birth_date: birthDate || null })
       .execute();
   }
 
@@ -248,6 +285,8 @@ export default function UsersPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('viewer');
+  const [birthDate, setBirthDate] = useState('');
+  const [birthDatePickerOpened, setBirthDatePickerOpened] = useState(false);
 
   useEffect(() => {
     if (actionData && 'ok' in actionData && actionData.intent !== 'delete') {
@@ -265,6 +304,7 @@ export default function UsersPage() {
     setName('');
     setEmail('');
     setRole('viewer');
+    setBirthDate('');
     setModalOpened(true);
   }
 
@@ -274,6 +314,7 @@ export default function UsersPage() {
     setName(user.name);
     setEmail(user.email);
     setRole(user.role);
+    setBirthDate(user.birth_date ?? '');
     setModalOpened(true);
   }
 
@@ -351,6 +392,7 @@ export default function UsersPage() {
                 <TableHead>المستخدم</TableHead>
                 <TableHead>الدور</TableHead>
                 <TableHead>الحالة</TableHead>
+                <TableHead>تاريخ الميلاد</TableHead>
                 <TableHead>الإجراءات</TableHead>
               </TableRow>
             </TableHeader>
@@ -381,6 +423,9 @@ export default function UsersPage() {
                       {STATUS_LABELS[user.status]}
                     </Badge>
                   </TableCell>
+                  <TableCell className="text-sm">
+                    {formatBirthDate(user.birth_date)}
+                  </TableCell>
                   <TableCell>
                     <div className="flex items-center gap-1">
                       <Button
@@ -405,7 +450,7 @@ export default function UsersPage() {
               ))}
               {users.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={4} className="py-10 text-center text-muted-foreground">
+                  <TableCell colSpan={5} className="py-10 text-center text-muted-foreground">
                     لا توجد نتائج مطابقة لبحثك.
                   </TableCell>
                 </TableRow>
@@ -466,21 +511,93 @@ export default function UsersPage() {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="user-role">الدور</Label>
-              <select
-                id="user-role"
-                name="role"
-                className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              <Combobox.Root
+                items={ROLES}
                 value={role}
-                onChange={(event) => {
-                  if (isUserRole(event.currentTarget.value)) {
-                    setRole(event.currentTarget.value);
+                itemToStringLabel={(option) => ROLE_LABELS[option as UserRole]}
+                onValueChange={(nextRole) => {
+                  if (isUserRole(nextRole)) {
+                    setRole(nextRole);
                   }
                 }}
               >
-                {ROLES.map((option) => (
-                  <option key={option} value={option}>{ROLE_LABELS[option]}</option>
-                ))}
-              </select>
+                <input type="hidden" name="role" value={role} />
+                <Combobox.InputGroup className="relative h-9 w-full rounded-lg border border-input bg-background shadow-xs outline-none focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
+                  <Combobox.Input
+                    id="user-role"
+                    className="h-full w-full rounded-lg border-0 bg-transparent px-3 pe-9 text-sm outline-none placeholder:text-muted-foreground"
+                    aria-label="الدور"
+                  />
+                  <Combobox.Trigger
+                    className="absolute end-0 top-0 flex h-full w-9 items-center justify-center border-0 bg-transparent text-muted-foreground"
+                    aria-label="فتح قائمة الأدوار"
+                  >
+                    <IconChevronDown />
+                  </Combobox.Trigger>
+                </Combobox.InputGroup>
+                <Combobox.Portal>
+                  <Combobox.Positioner className="z-50 outline-none" sideOffset={4}>
+                    <Combobox.Popup className="w-[var(--anchor-width)] max-h-[min(22.5rem,var(--available-height))] origin-[var(--transform-origin)] overflow-hidden rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
+                      <Combobox.Empty className="px-2 py-3 text-sm text-muted-foreground">
+                        لا توجد أدوار مطابقة.
+                      </Combobox.Empty>
+                      <Combobox.List className="max-h-72 overflow-y-auto outline-none">
+                        {(option: UserRole) => (
+                          <Combobox.Item
+                            key={option}
+                            value={option}
+                            className="relative flex cursor-default items-center rounded-md py-2 pe-8 ps-2 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                          >
+                            <Combobox.ItemIndicator className="absolute end-2 flex items-center justify-center">
+                              <IconCheck className="size-4" />
+                            </Combobox.ItemIndicator>
+                            {ROLE_LABELS[option]}
+                          </Combobox.Item>
+                        )}
+                      </Combobox.List>
+                    </Combobox.Popup>
+                  </Combobox.Positioner>
+                </Combobox.Portal>
+              </Combobox.Root>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="user-birth-date">تاريخ الميلاد</Label>
+              <div className="relative">
+                <Input
+                  id="user-birth-date"
+                  name="birthDate"
+                  type="date"
+                  value={birthDate}
+                  onChange={(event) => setBirthDate(event.currentTarget.value)}
+                  max={dateToIso(new Date())}
+                  className="pe-10"
+                />
+                <Popover open={birthDatePickerOpened} onOpenChange={setBirthDatePickerOpened}>
+                  <PopoverTrigger
+                    className="absolute end-0 top-0 h-full px-2.5 text-muted-foreground outline-none focus-visible:text-foreground"
+                    aria-label="فتح تقويم تاريخ الميلاد"
+                  >
+                    <IconCalendar className="size-4" />
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
+                    <Calendar
+                      mode="single"
+                      selected={birthDate ? new Date(`${birthDate}T00:00:00`) : undefined}
+                      onSelect={(date) => {
+                        if (date) {
+                          setBirthDate(dateToIso(date));
+                          setBirthDatePickerOpened(false);
+                        }
+                      }}
+                      defaultMonth={birthDate ? new Date(`${birthDate}T00:00:00`) : new Date(2000, 0)}
+                      captionLayout="dropdown"
+                      startMonth={new Date(1900, 0)}
+                      endMonth={new Date()}
+                      disabled={{ after: new Date() }}
+                    />
+                  </PopoverContent>
+                </Popover>
+              </div>
             </div>
             <DialogFooter>
               <Button type="submit" disabled={isSubmitting}>

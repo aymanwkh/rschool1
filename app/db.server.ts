@@ -13,6 +13,7 @@ export interface UserTable {
   email: Generated<string | null>;
   role: Generated<UserRole | null>;
   status: Generated<UserStatus | null>;
+  birth_date: Generated<string | null>;
 }
 
 export interface DatabaseSchema {
@@ -34,6 +35,7 @@ const createUsersTableSql = (tableName: string) => `
     email TEXT UNIQUE COLLATE NOCASE,
     role TEXT CHECK (role IS NULL OR role IN ('super_admin', 'admin', 'editor', 'viewer')),
     status TEXT DEFAULT 'active' CHECK (status IS NULL OR status IN ('active', 'suspended')),
+    birth_date TEXT,
     CHECK (
       (username IS NULL AND password_hash IS NULL) OR
       (username IS NOT NULL AND password_hash IS NOT NULL)
@@ -44,6 +46,10 @@ const dropTableSql = (tableName: string) => `DROP TABLE IF EXISTS ${tableName};`
 sqliteDb.exec(createUsersTableSql('users'));
 sqliteDb.exec('CREATE TABLE IF NOT EXISTS app_migrations (name TEXT PRIMARY KEY)');
 
+const userColumns = sqliteDb.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+if (!userColumns.some((column) => column.name === 'birth_date')) {
+  sqliteDb.exec('ALTER TABLE users ADD COLUMN birth_date TEXT');
+}
 
 const existingUser = sqliteDb.prepare('SELECT id FROM users WHERE username = ?').get('admin');
 if (!existingUser) {
