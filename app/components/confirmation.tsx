@@ -1,6 +1,15 @@
 import { createRoot } from 'react-dom/client';
-import { useEffect, useRef, type ReactNode } from 'react';
-import './confirmation.css';
+import type { ReactNode } from 'react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '~/components/ui/alert-dialog';
 
 interface ConfirmationOptions {
   title: string;
@@ -26,7 +35,10 @@ export function confirm({
   const root = createRoot(container);
 
   return new Promise((resolve) => {
+    let resolved = false;
     const finish = (confirmed: boolean) => {
+      if (resolved) return;
+      resolved = true;
       root.unmount();
       container.remove();
       resolve(confirmed);
@@ -53,42 +65,28 @@ function ConfirmationDialog({
   tone,
   onResolve,
 }: ConfirmationDialogProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
-  useEffect(() => {
-    dialogRef.current?.showModal();
-  }, []);
-
   return (
-    <dialog
-      ref={dialogRef}
-      className="confirmation-dialog"
-      aria-labelledby="confirmation-title"
-      aria-describedby="confirmation-message"
-      onCancel={(event) => {
-        event.preventDefault();
-        onResolve(false);
+    <AlertDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onResolve(false);
       }}
     >
-      <h2 id="confirmation-title" className="confirmation-dialog__title">{title}</h2>
-      <div id="confirmation-message" className="confirmation-dialog__message">{message}</div>
-      <div className="confirmation-dialog__actions">
-        <button
-          type="button"
-          className={`confirmation-dialog__confirm${tone === 'danger' ? ' confirmation-dialog__confirm--danger' : ''}`}
-          autoFocus
-          onClick={() => onResolve(true)}
-        >
-          {confirmLabel}
-        </button>
-        <button
-          type="button"
-          className="confirmation-dialog__cancel"
-          onClick={() => onResolve(false)}
-        >
-          {cancelLabel}
-        </button>
-      </div>
-    </dialog>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{message}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{cancelLabel}</AlertDialogCancel>
+          <AlertDialogAction
+            variant={tone === 'danger' ? 'destructive' : 'default'}
+            onClick={() => onResolve(true)}
+          >
+            {confirmLabel}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

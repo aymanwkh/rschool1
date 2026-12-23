@@ -1,24 +1,16 @@
-import { useState, useMemo } from 'react';
-import { Link, Outlet, useLocation, Form } from 'react-router';
+import { useMemo, useState } from 'react';
+import { Form, Link, Outlet, useLocation } from 'react-router';
+import { Avatar, AvatarFallback } from '~/components/ui/avatar';
+import { Badge } from '~/components/ui/badge';
+import { Button } from '~/components/ui/button';
 import {
-  AppShell,
-  Avatar,
-  Badge,
-  Box,
-  Burger,
-  Button,
-  Divider,
-  Group,
-  Menu,
-  NavLink,
-  ScrollArea,
-  Stack,
-  Text,
-  TextInput,
-  Title,
-  UnstyledButton,
-} from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '~/components/ui/dropdown-menu';
+import { Input } from '~/components/ui/input';
 import {
   IconBell,
   IconChevronDown,
@@ -26,10 +18,9 @@ import {
   IconFolder,
   IconKey,
   IconLogout,
-  IconPlus,
-  IconDownload,
+  IconMenu2,
   IconSearch,
-  IconSettings,
+  IconX,
 } from '@tabler/icons-react';
 
 interface NavItem {
@@ -64,12 +55,11 @@ const NAV_DATA: NavItem[] = [
 ];
 
 export default function DashboardLayout() {
-  const [navOpened, { toggle: toggleNav }] = useDisclosure();
-  const [asideOpened, { toggle: toggleAside }] = useDisclosure();
+  const [navOpened, setNavOpened] = useState(false);
   const [search, setSearch] = useState('');
+  const [expandedSections, setExpandedSections] = useState<string[]>([]);
   const location = useLocation();
 
-  // Filter 2-level navigation items by search term
   const filteredNav = useMemo(() => {
     const query = search.trim().toLowerCase();
     if (!query) return NAV_DATA;
@@ -77,189 +67,155 @@ export default function DashboardLayout() {
     return NAV_DATA.map((item) => {
       const parentMatches = item.label.toLowerCase().includes(query);
       const matchingChildren = item.children?.filter((child) =>
-        child.label.toLowerCase().includes(query)
+        child.label.toLowerCase().includes(query),
       );
 
       if (parentMatches) return item;
-      if (matchingChildren && matchingChildren.length > 0) {
-        return { ...item, children: matchingChildren };
-      }
+      if (matchingChildren?.length) return { ...item, children: matchingChildren };
       return null;
-    }).filter(Boolean) as NavItem[];
+    }).filter((item): item is NavItem => item !== null);
   }, [search]);
 
-  return (
-    <AppShell
-      header={{ height: 60 }}
-      navbar={{
-        width: 280,
-        breakpoint: 'sm',
-        collapsed: { mobile: !navOpened },
-      }}
-      aside={{
-        width: 260,
-        breakpoint: 'md',
-        collapsed: { mobile: !asideOpened },
-      }}
-      padding="md"
-    >
-      {/* TOP APP BAR */}
-      <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between">
-          <Group>
-            <Burger opened={navOpened} onClick={toggleNav} hiddenFrom="sm" size="sm" />
-            <Title order={4}>اسم التطبيق</Title>
-          </Group>
+  function toggleSection(label: string) {
+    setExpandedSections((current) =>
+      current.includes(label)
+        ? current.filter((section) => section !== label)
+        : [...current, label],
+    );
+  }
 
-          <Group gap="sm">
-            <Button
-              variant="light"
-              size="xs"
-              hiddenFrom="md"
-              onClick={toggleAside}
-            >
-              الإجراءات
-            </Button>
+  function renderNavItem(item: NavItem) {
+    const childIsActive = item.children?.some((child) => child.to === location.pathname);
+    const expanded = Boolean(search) || Boolean(childIsActive) || expandedSections.includes(item.label);
+    const itemClassName = 'w-full justify-start gap-2';
 
-            {/* USER MENU */}
-            <Menu width={220} position="bottom-end" shadow="md">
-              <Menu.Target>
-                <UnstyledButton>
-                  <Group gap="xs">
-                    <Avatar color="blue" radius="xl" size="sm">
-                      أح
-                    </Avatar>
-                    <Box visibleFrom="xs">
-                      <Text size="sm" fw={500} lh={1}>
-                        أحمد محمد
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        متصل
-                      </Text>
-                    </Box>
-                    <IconChevronDown size={14} />
-                  </Group>
-                </UnstyledButton>
-              </Menu.Target>
+    if (item.to) {
+      return (
+        <Button
+          key={item.label}
+          variant={location.pathname === item.to ? 'secondary' : 'ghost'}
+          className={itemClassName}
+          nativeButton={false}
+          render={<Link to={item.to} />}
+          aria-current={location.pathname === item.to ? 'page' : undefined}
+        >
+          {item.icon}
+          {item.label}
+        </Button>
+      );
+    }
 
-              <Menu.Dropdown>
-                <Menu.Item
-                  component={Link}
-                  to="/dashboard/notifications"
-                  leftSection={<IconBell size={16} />}
-                  rightSection={
-                    <Badge size="xs" color="red" variant="filled">
-                      3
-                    </Badge>
-                  }
-                >
-                  الإشعارات
-                </Menu.Item>
-                <Menu.Item
-                  component={Link}
-                  to="/dashboard/change-password"
-                  leftSection={<IconKey size={16} />}
-                >
-                  تغيير كلمة المرور
-                </Menu.Item>
-                <Menu.Divider />
-                <Form method="post" action="/logout">
-                  <Menu.Item
-                    type="submit"
-                    color="red"
-                    leftSection={<IconLogout size={16} />}
-                  >
-                    تسجيل الخروج
-                  </Menu.Item>
-                </Form>
-              </Menu.Dropdown>
-            </Menu>
-          </Group>
-        </Group>
-      </AppShell.Header>
-
-      {/* SIDEBAR NAVIGATION (2-LEVEL HIERARCHY + SEARCH) */}
-      <AppShell.Navbar p="md">
-        <AppShell.Section>
-          <TextInput
-            placeholder="بحث في الصفحات..."
-            leftSection={<IconSearch size={16} />}
-            value={search}
-            onChange={(e) => setSearch(e.currentTarget.value)}
-            mb="md"
-          />
-        </AppShell.Section>
-
-        <AppShell.Section grow component={ScrollArea}>
-          {filteredNav.map((item) => {
-            const hasChildren = Boolean(item.children?.length);
-            const isChildActive = item.children?.some(
-              (c) => location.pathname === c.to
-            );
-
-            return (
-              <NavLink
-                key={item.label}
-                label={item.label}
-                leftSection={item.icon}
-                component={item.to ? Link : undefined}
-                to={item.to || '#'}
-                active={item.to ? location.pathname === item.to : false}
-                defaultOpened={isChildActive || Boolean(search)}
+    return (
+      <div className="grid gap-1" key={item.label}>
+        <Button
+          type="button"
+          variant="ghost"
+          className={itemClassName}
+          aria-expanded={expanded}
+          onClick={() => toggleSection(item.label)}
+        >
+          {item.icon}
+          <span className="flex-1 text-start">{item.label}</span>
+          <IconChevronDown size={14} className={expanded ? 'rotate-180 transition-transform' : 'transition-transform'} />
+        </Button>
+        {expanded && (
+          <div className="grid gap-1 pe-5">
+            {item.children?.map((child) => (
+              <Button
+                key={child.to}
+                variant={location.pathname === child.to ? 'secondary' : 'ghost'}
+                className="w-full justify-start"
+                nativeButton={false}
+                render={<Link to={child.to} />}
+                aria-current={location.pathname === child.to ? 'page' : undefined}
               >
-                {hasChildren &&
-                  item.children!.map((child) => (
-                    <NavLink
-                      key={child.to}
-                      label={child.label}
-                      component={Link}
-                      to={child.to}
-                      active={location.pathname === child.to}
-                    />
-                  ))}
-              </NavLink>
-            );
-          })}
-        </AppShell.Section>
-      </AppShell.Navbar>
+                {child.label}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
 
-      {/* MAIN CONTENT (SUPPORTS CHILD TABS) */}
-      <AppShell.Main>
+  return (
+    <div className="grid min-h-svh grid-rows-[60px_1fr] md:grid-cols-[17.5rem_minmax(0,1fr)]">
+      <header className="z-20 col-span-full row-start-1 flex items-center justify-between border-b bg-background px-4">
+        <div className="flex items-center gap-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="md:hidden"
+            aria-label={navOpened ? 'إغلاق القائمة' : 'فتح القائمة'}
+            onClick={() => setNavOpened((opened) => !opened)}
+          >
+            {navOpened ? <IconX /> : <IconMenu2 />}
+          </Button>
+          <h1 className="text-lg font-semibold">اسم التطبيق</h1>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button variant="ghost" className="gap-2 px-2" aria-label="قائمة الحساب" />
+              }
+            >
+              <Avatar className="bg-primary/10 text-primary">
+                <AvatarFallback>أح</AvatarFallback>
+              </Avatar>
+              <span className="hidden text-start sm:block">
+                <span className="block text-sm font-medium">أحمد محمد</span>
+                <span className="block text-xs text-muted-foreground">متصل</span>
+              </span>
+              <IconChevronDown size={14} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-52">
+              <DropdownMenuItem render={<Link to="/dashboard/notifications" />}>
+                <IconBell />
+                <span>الإشعارات</span>
+                <Badge variant="secondary" className="ms-auto">3</Badge>
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link to="/dashboard/change-password" />}>
+                <IconKey />
+                تغيير كلمة المرور
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <Form method="post" action="/logout">
+                <DropdownMenuItem
+                  variant="destructive"
+                  render={<button type="submit" />}
+                >
+                  <IconLogout />
+                  تسجيل الخروج
+                </DropdownMenuItem>
+              </Form>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      <aside
+        className={`fixed inset-y-[60px] start-0 z-30 w-72 overflow-y-auto border-e bg-background p-4 md:relative md:inset-auto md:col-start-1 md:row-start-2 md:z-auto md:w-auto${navOpened ? ' block' : ' hidden md:block'}`}
+      >
+        <label className="mb-4 flex items-center gap-2 rounded-lg border px-3 focus-within:ring-2 focus-within:ring-ring/50">
+          <IconSearch size={16} className="shrink-0 text-muted-foreground" />
+          <Input
+            aria-label="بحث في الصفحات"
+            placeholder="بحث في الصفحات..."
+            value={search}
+            className="border-0 shadow-none focus-visible:ring-0"
+            onChange={(event) => setSearch(event.currentTarget.value)}
+          />
+        </label>
+        <nav aria-label="القائمة الرئيسية" className="grid gap-1">
+          {filteredNav.map(renderNavItem)}
+        </nav>
+      </aside>
+
+      <main className="min-w-0 p-4 md:col-start-2 md:row-start-2 md:p-6">
         <Outlet />
-      </AppShell.Main>
-
-      {/* RIGHT/END INSPECTOR (ACTIONS LIST) */}
-      <AppShell.Aside p="md">
-        <Text fw={600} size="sm" mb="xs">
-          الإجراءات المتاحة
-        </Text>
-        <Divider mb="md" />
-        <Stack gap="xs">
-          <Button
-            fullWidth
-            justify="flex-start"
-            leftSection={<IconPlus size={16} />}
-          >
-            إضافة سجل جديد
-          </Button>
-          <Button
-            fullWidth
-            variant="light"
-            justify="flex-start"
-            leftSection={<IconDownload size={16} />}
-          >
-            تصدير البيانات
-          </Button>
-          <Button
-            fullWidth
-            variant="subtle"
-            justify="flex-start"
-            leftSection={<IconSettings size={16} />}
-          >
-            إعدادات الصفحة
-          </Button>
-        </Stack>
-      </AppShell.Aside>
-    </AppShell>
+      </main>
+    </div>
   );
 }
