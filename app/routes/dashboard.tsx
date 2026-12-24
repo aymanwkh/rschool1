@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { Link, Outlet, useLocation, Form } from 'react-router';
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import {
   AppShell,
   Avatar,
@@ -31,6 +32,7 @@ import {
   IconSearch,
   IconSettings,
 } from '@tabler/icons-react';
+import { logout, requireUserId } from '~/session.server';
 
 interface NavItem {
   label: string;
@@ -62,6 +64,23 @@ const NAV_DATA: NavItem[] = [
     ],
   },
 ];
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  await requireUserId(request);
+  return null;
+}
+
+export async function action({ request }: ActionFunctionArgs) {
+  await requireUserId(request);
+  const formData = await request.formData();
+  const intent = String(formData.get('intent') || '');
+
+  if (intent === 'logout') {
+    return logout(request);
+  }
+
+  return null;
+}
 
 export default function DashboardLayout() {
   const [navOpened, { toggle: toggleNav }] = useDisclosure();
@@ -163,7 +182,8 @@ export default function DashboardLayout() {
                   تغيير كلمة المرور
                 </Menu.Item>
                 <Menu.Divider />
-                <Form method="post" action="/logout">
+                <Form method="post" action="/dashboard">
+                  <input type="hidden" name="intent" value="logout" />
                   <Menu.Item
                     type="submit"
                     color="red"
@@ -239,6 +259,8 @@ export default function DashboardLayout() {
             fullWidth
             justify="flex-start"
             leftSection={<IconPlus size={16} />}
+            component={Link}
+            to="/dashboard/users?new=1"
           >
             إضافة سجل جديد
           </Button>
@@ -247,6 +269,7 @@ export default function DashboardLayout() {
             variant="light"
             justify="flex-start"
             leftSection={<IconDownload size={16} />}
+            disabled
           >
             تصدير البيانات
           </Button>
@@ -255,6 +278,7 @@ export default function DashboardLayout() {
             variant="subtle"
             justify="flex-start"
             leftSection={<IconSettings size={16} />}
+            disabled
           >
             إعدادات الصفحة
           </Button>
