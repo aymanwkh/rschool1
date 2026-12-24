@@ -4,23 +4,17 @@ import bcrypt from 'bcryptjs';
 
 export interface UserTable {
   id: Generated<number>;
-  username: string;
-  password_hash: string;
-}
-
-export interface DirectoryUserTable {
-  id: Generated<number>;
   name: string;
   email: string;
+  username: string;
+  password_hash: string | null;
   role: string;
   status: string;
-  last_active: string;
   expire_date: string | null;
 }
 
 export interface DatabaseSchema {
   users: UserTable;
-  directory_users: DirectoryUserTable;
 }
 
 const sqliteDb = new Database('app.db');
@@ -29,50 +23,194 @@ export const db = new Kysely<DatabaseSchema>({
   dialect: new SqliteDialect({ database: sqliteDb }),
 });
 
-// Initialize tables and seed default data
-sqliteDb.exec(`
+const USERS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT UNIQUE NOT NULL,
-    password_hash TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS directory_users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
-    role TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'نشط',
-    last_active TEXT NOT NULL DEFAULT 'الآن',
+    username TEXT NOT NULL UNIQUE,
+    password_hash TEXT,
+    role TEXT NOT NULL DEFAULT 'viewer',
+    status TEXT NOT NULL DEFAULT 'active',
     expire_date TEXT
   );
-`);
+`;
 
-const existingUser = sqliteDb.prepare('SELECT id FROM users WHERE username = ?').get('admin');
-if (!existingUser) {
-  const hash = bcrypt.hashSync('password123', 10);
-  sqliteDb.prepare('INSERT INTO users (username, password_hash) VALUES (?, ?)').run('admin', hash);
+function tableExists(name: string) {
+  return Boolean(
+    sqliteDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name),
+  );
 }
 
-const directoryUserCount = sqliteDb.prepare('SELECT COUNT(*) as count FROM directory_users').get() as { count: number };
-if (directoryUserCount.count === 0) {
+function columnNames(table: string) {
+  return (sqliteDb.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(
+    (column) => column.name,
+  );
+}
+
+const hadDirectoryUsers = tableExists('directory_users');
+const hadUsers = tableExists('users');
+const existingUserColumns = hadUsers ? columnNames('users') : [];
+const hasUnifiedUsers =
+  hadUsers && existingUserColumns.includes('name') && existingUserColumns.includes('email');
+
+// Migrate legacy `users` + `directory_users` tables into a single `users` table.
+if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
+  sqliteDb.transaction(() => {
+    sqliteDb.exec('DROP TABLE IF EXISTS users_merged;');
+    sqliteDb.exec(`
+      CREATE TABLE users_merged (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL UNIQUE,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT,
+        role TEXT NOT NULL DEFAULT 'viewer',
+        status TEXT NOT NULL DEFAULT 'active',
+        expire_date TEXT
+      );
+    `);
+
+    const usedEmails = new Set<string>();
+    const usedUsernames = new Set<string>();
+
+    if (hadDirectoryUsers) {
+      const directoryUsers = sqliteDb
+        .prepare('SELECT name, email, role, status, expire_date FROM directory_users')
+        .all() as {
+        name: string;
+        email: string;
+        role: string;
+        status: string;
+        expire_date: string | null;
+      }[];
+
+      const insertDirectoryUser = sqliteDb.prepare(`
+        INSERT INTO users_merged (name, email, username, password_hash, role, status, expire_date)
+        VALUES (@name, @email, @email, NULL, @role, @status, @expire_date)
+      `);
+
+      for (const row of directoryUsers) {
+        usedEmails.add(row.email.toLowerCase());
+        usedUsernames.add(row.email.toLowerCase());
+        insertDirectoryUser.run(row);
+      }
+    }
+
+    if (hadUsers && existingUserColumns.includes('username')) {
+      const authUsers = sqliteDb
+        .prepare(
+          `SELECT ${existingUserColumns.includes('password_hash') ? 'password_hash' : 'NULL AS password_hash'}, username FROM users`,
+        )
+        .all() as { username: string; password_hash: string | null }[];
+
+      const insertAuthUser = sqliteDb.prepare(`
+        INSERT INTO users_merged (name, email, username, password_hash, role, status, expire_date)
+        VALUES (@name, @email, @username, @password_hash, @role, 'active', NULL)
+      `);
+
+      for (const row of authUsers) {
+        const baseUsername = row.username || `user${usedUsernames.size + 1}`;
+        let username = baseUsername;
+        let suffix = 1;
+        while (usedUsernames.has(username.toLowerCase())) {
+          username = `${baseUsername}${suffix++}`;
+        }
+
+        const baseEmail = `${username}@example.com`;
+        let email = baseEmail;
+        suffix = 1;
+        while (usedEmails.has(email.toLowerCase())) {
+          email = `${username}${suffix++}@example.com`;
+        }
+
+        usedEmails.add(email.toLowerCase());
+        usedUsernames.add(username.toLowerCase());
+        insertAuthUser.run({
+          name: username,
+          email,
+          username,
+          password_hash: row.password_hash,
+          role: username === 'admin' ? 'system_admin' : 'viewer',
+        });
+      }
+    }
+
+    sqliteDb.exec('DROP TABLE IF EXISTS directory_users;');
+    sqliteDb.exec('DROP TABLE IF EXISTS users;');
+    sqliteDb.exec('ALTER TABLE users_merged RENAME TO users;');
+  })();
+}
+
+sqliteDb.exec(USERS_TABLE_SQL);
+
+if (columnNames('users').includes('last_active')) {
+  sqliteDb.exec('ALTER TABLE users DROP COLUMN last_active;');
+}
+
+// Seed default auth user if missing
+const existingAdmin = sqliteDb.prepare('SELECT id FROM users WHERE username = ?').get('admin');
+if (!existingAdmin) {
+  const hash = bcrypt.hashSync('password123', 10);
+  sqliteDb
+    .prepare(
+      `INSERT INTO users (name, email, username, password_hash, role, status, expire_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run('مدير النظام', 'admin@example.com', 'admin', hash, 'system_admin', 'active', null);
+}
+
+// Seed default directory-style users only for a brand-new database
+const userCount = sqliteDb.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
+const hasSeedUsers = Boolean(
+  sqliteDb.prepare("SELECT id FROM users WHERE email = 'ahmed.mohamed@example.com'").get(),
+);
+if (!hadDirectoryUsers && !hadUsers && userCount.count > 0 && !hasSeedUsers) {
   const seedUsers = [
-    { name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'مدير النظام', status: 'نشط', last_active: 'الآن', expire_date: null },
-    { name: 'سارة علي', email: 'sara.ali@example.com', role: 'مدير', status: 'نشط', last_active: 'منذ 12 دقيقة', expire_date: null },
-    { name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'محرر', status: 'نشط', last_active: 'منذ ساعة', expire_date: null },
-    { name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'مشاهد', status: 'موقوف', last_active: 'منذ يومين', expire_date: null },
-    { name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'محرر', status: 'نشط', last_active: 'منذ 3 ساعات', expire_date: null },
-    { name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'مشاهد', status: 'نشط', last_active: 'أمس', expire_date: null },
-    { name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'مدير', status: 'نشط', last_active: 'منذ 5 ساعات', expire_date: null },
-    { name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'محرر', status: 'موقوف', last_active: 'منذ أسبوع', expire_date: null },
-    { name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'مشاهد', status: 'نشط', last_active: 'منذ 20 دقيقة', expire_date: null },
+    { name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'system_admin', status: 'active', expire_date: null },
+    { name: 'سارة علي', email: 'sara.ali@example.com', role: 'manager', status: 'active', expire_date: null },
+    { name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'editor', status: 'active', expire_date: null },
+    { name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'viewer', status: 'suspended', expire_date: null },
+    { name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'editor', status: 'active', expire_date: null },
+    { name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'viewer', status: 'active', expire_date: null },
+    { name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'manager', status: 'active', expire_date: null },
+    { name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'editor', status: 'suspended', expire_date: null },
+    { name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'viewer', status: 'active', expire_date: null },
   ];
 
-  const insert = sqliteDb.prepare(
-    'INSERT INTO directory_users (name, email, role, status, last_active, expire_date) VALUES (@name, @email, @role, @status, @last_active, @expire_date)',
-  );
+  const insert = sqliteDb.prepare(`
+    INSERT INTO users (name, email, username, password_hash, role, status, expire_date)
+    VALUES (@name, @email, @email, NULL, @role, @status, @expire_date)
+  `);
   const insertMany = sqliteDb.transaction((rows: typeof seedUsers) => {
     for (const row of rows) insert.run(row);
   });
   insertMany(seedUsers);
 }
+
+// Normalize any legacy Arabic role/status values persisted in the database
+const ROLE_TRANSLATIONS: Record<string, string> = {
+  'مدير النظام': 'system_admin',
+  'مدير': 'manager',
+  'محرر': 'editor',
+  'مشاهد': 'viewer',
+};
+
+const STATUS_TRANSLATIONS: Record<string, string> = {
+  'نشط': 'active',
+  'موقوف': 'suspended',
+};
+
+const normalizeEnums = sqliteDb.transaction(() => {
+  const updateRole = sqliteDb.prepare('UPDATE users SET role = ? WHERE role = ?');
+  for (const [arabic, english] of Object.entries(ROLE_TRANSLATIONS)) {
+    updateRole.run(english, arabic);
+  }
+
+  const updateStatus = sqliteDb.prepare('UPDATE users SET status = ? WHERE status = ?');
+  for (const [arabic, english] of Object.entries(STATUS_TRANSLATIONS)) {
+    updateStatus.run(english, arabic);
+  }
+});
+
+normalizeEnums();
