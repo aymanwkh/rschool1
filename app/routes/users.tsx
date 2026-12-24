@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ActionIcon,
   Avatar,
@@ -21,7 +21,11 @@ import {
 } from '@mantine/core';
 import { DateInput } from '@mantine/dates';
 import { useDisclosure } from '@mantine/hooks';
+import { Form, redirect, useFetcher, useLoaderData, useNavigation, useSearchParams } from 'react-router';
+import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { confirm } from '~/components/confirmation';
+import { db } from '~/db.server';
+import { requireUserId } from '~/session.server';
 import {
   IconEdit,
   IconPlus,
@@ -46,20 +50,30 @@ interface DirectoryUser {
   expireDate: string | null;
 }
 
-const INITIAL_USERS: DirectoryUser[] = [
-  { id: 1, name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'مدير النظام', status: 'نشط', lastActive: 'الآن', expireDate: null },
-  { id: 2, name: 'سارة علي', email: 'sara.ali@example.com', role: 'مدير', status: 'نشط', lastActive: 'منذ 12 دقيقة', expireDate: null },
-  { id: 3, name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'محرر', status: 'نشط', lastActive: 'منذ ساعة', expireDate: null },
-  { id: 4, name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'مشاهد', status: 'موقوف', lastActive: 'منذ يومين', expireDate: null },
-  { id: 5, name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'محرر', status: 'نشط', lastActive: 'منذ 3 ساعات', expireDate: null },
-  { id: 6, name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'مشاهد', status: 'نشط', lastActive: 'أمس', expireDate: null },
-  { id: 7, name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'مدير', status: 'نشط', lastActive: 'منذ 5 ساعات', expireDate: null },
-  { id: 8, name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'محرر', status: 'موقوف', lastActive: 'منذ أسبوع', expireDate: null },
-  { id: 9, name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'مشاهد', status: 'نشط', lastActive: 'منذ 20 دقيقة', expireDate: null },
-];
-
 const PAGE_SIZE = 6;
 const ROLES: UserRole[] = ['مدير النظام', 'مدير', 'محرر', 'مشاهد'];
+const STATUSES: UserStatus[] = ['نشط', 'موقوف'];
+
+function isRole(value: string): value is UserRole {
+  return ROLES.includes(value as UserRole);
+}
+
+function isStatus(value: string): value is UserStatus {
+  return STATUSES.includes(value as UserStatus);
+}
+
+function normalizeExpireDate(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  // Accept ISO yyyy-mm-dd or dd/mm/yyyy-like already normalized by DateInput string
+  const isoMatch = trimmed.match(/^\d{4}-\d{2}-\d{2}$/);
+  if (isoMatch) return trimmed;
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return null;
+}
 
 function formatExpireDate(value: string | null) {
   if (!value) return 'غير محدد';
@@ -68,8 +82,106 @@ function formatExpireDate(value: string | null) {
   return new Intl.DateTimeFormat('ar', { dateStyle: 'medium' }).format(date);
 }
 
+function toDirectoryUser(row: {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  last_active: string;
+  expire_date: string | null;
+}): DirectoryUser {
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    role: isRole(row.role) ? row.role : 'مشاهد',
+    status: isStatus(row.status) ? row.status : 'نشط',
+    lastActive: row.last_active,
+    expireDate: row.expire_date,
+  };
+}
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  await requireUserId(request);
+
+  const rows = await db
+    .selectFrom('directory_users')
+    .select(['id', 'name', 'email', 'role', 'status', 'last_active', 'expire_date'])
+    .orderBy('id', 'desc')
+    .execute();
+
+  return { users: rows.map(toDirectoryUser) };
+}
+
+export async function action({ request }: ActionFunctionArgs) {
+  await requireUserId(request);
+
+  const formData = await request.formData();
+  const intent = String(formData.get('intent') || '');
+
+  if (intent === 'create' || intent === 'update') {
+    const name = String(formData.get('name') || '').trim();
+    const email = String(formData.get('email') || '').trim().toLowerCase();
+    const roleValue = String(formData.get('role') || '').trim();
+    const expireDate = normalizeExpireDate(String(formData.get('expireDate') || ''));
+
+    if (!name || !email || !isRole(roleValue)) {
+      return { error: 'بيانات غير صالحة.' };
+    }
+
+    if (intent === 'create') {
+      await db
+        .insertInto('directory_users')
+        .values({
+          name,
+          email,
+          role: roleValue,
+          status: 'نشط',
+          last_active: 'الآن',
+          expire_date: expireDate,
+        })
+        .execute();
+      return redirect('/dashboard/users');
+    }
+
+    const id = Number(formData.get('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return { error: 'معرّف المستخدم غير صالح.' };
+    }
+
+    await db
+      .updateTable('directory_users')
+      .set({
+        name,
+        email,
+        role: roleValue,
+        expire_date: expireDate,
+      })
+      .where('id', '=', id)
+      .execute();
+
+    return redirect('/dashboard/users');
+  }
+
+  if (intent === 'delete') {
+    const id = Number(formData.get('id'));
+    if (!Number.isInteger(id) || id <= 0) {
+      return { error: 'معرّف المستخدم غير صالح.' };
+    }
+
+    await db.deleteFrom('directory_users').where('id', '=', id).execute();
+    return redirect('/dashboard/users');
+  }
+
+  return { error: 'إجراء غير معروف.' };
+}
+
 export default function UsersPage() {
-  const [users, setUsers] = useState(INITIAL_USERS);
+  const { users } = useLoaderData<typeof loader>();
+  const navigation = useNavigation();
+  const deleteFetcher = useFetcher();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure(false);
@@ -79,6 +191,18 @@ export default function UsersPage() {
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('مشاهد');
   const [expireDate, setExpireDate] = useState('');
+
+  const isSaving = navigation.state === 'submitting';
+
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      startCreate();
+      const next = new URLSearchParams(searchParams);
+      next.delete('new');
+      setSearchParams(next, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const query = search.trim().toLocaleLowerCase();
   const filteredUsers = users.filter((user) =>
@@ -110,27 +234,6 @@ export default function UsersPage() {
     openModal();
   }
 
-  function handleSave(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const updatedUser: DirectoryUser = {
-      id: selectedUser?.id ?? Date.now(),
-      name: name.trim(),
-      email: email.trim(),
-      role,
-      status: selectedUser?.status ?? 'نشط',
-      lastActive: selectedUser?.lastActive ?? 'الآن',
-      expireDate: expireDate || null,
-    };
-
-    if (modalMode === 'edit') {
-      setUsers((current) => current.map((user) => user.id === updatedUser.id ? updatedUser : user));
-    } else {
-      setUsers((current) => [updatedUser, ...current]);
-      setVisibleCount((current) => Math.max(current, PAGE_SIZE));
-    }
-    closeModal();
-  }
-
   async function startDelete(user: DirectoryUser) {
     const confirmed = await confirm({
       title: 'حذف المستخدم',
@@ -140,7 +243,21 @@ export default function UsersPage() {
     });
 
     if (confirmed) {
-      setUsers((current) => current.filter((currentUser) => currentUser.id !== user.id));
+      deleteFetcher.submit(
+        { intent: 'delete', id: String(user.id) },
+        { method: 'post' },
+      );
+    }
+  }
+
+  function handleClose() {
+    closeModal();
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    // Let the form submit normally via React Router Form; just keep client-side required checks.
+    if (!name.trim() || !email.trim()) {
+      event.preventDefault();
     }
   }
 
@@ -225,7 +342,13 @@ export default function UsersPage() {
                         </ActionIcon>
                       </Tooltip>
                       <Tooltip label="حذف المستخدم">
-                        <ActionIcon variant="subtle" color="red" aria-label={`حذف ${user.name}`} onClick={() => startDelete(user)}>
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          aria-label={`حذف ${user.name}`}
+                          onClick={() => startDelete(user)}
+                          loading={deleteFetcher.state !== 'idle' && deleteFetcher.formData?.get('id') === String(user.id)}
+                        >
                           <IconTrash size={17} />
                         </ActionIcon>
                       </Tooltip>
@@ -258,17 +381,20 @@ export default function UsersPage() {
 
       <Modal
         opened={modalOpened}
-        onClose={closeModal}
+        onClose={handleClose}
         title={modalMode === 'edit' ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد'}
         centered
         size="md"
       >
-        <form onSubmit={handleSave}>
+        <Form method="post" onSubmit={handleSubmit}>
           <Stack gap="md">
-            <TextInput label="الاسم الكامل" placeholder="مثال: أحمد محمد" value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
-            <TextInput label="البريد الإلكتروني" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
+            <input type="hidden" name="intent" value={modalMode === 'edit' ? 'update' : 'create'} />
+            {modalMode === 'edit' && selectedUser && <input type="hidden" name="id" value={selectedUser.id} />}
+            <TextInput label="الاسم الكامل" name="name" placeholder="مثال: أحمد محمد" value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
+            <TextInput label="البريد الإلكتروني" name="email" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
             <Select
               label="الدور"
+              name="role"
               data={ROLES}
               value={role}
               onChange={(value) => {
@@ -287,12 +413,13 @@ export default function UsersPage() {
               valueFormat="DD/MM/YYYY"
               clearable
             />
+            <input type="hidden" name="expireDate" value={expireDate} />
             <Group justify="flex-start" mt="sm">
-              <Button type="submit">{modalMode === 'edit' ? 'حفظ التعديلات' : 'إضافة المستخدم'}</Button>
-              <Button variant="default" onClick={closeModal}>إلغاء</Button>
+              <Button type="submit" loading={isSaving}>{modalMode === 'edit' ? 'حفظ التعديلات' : 'إضافة المستخدم'}</Button>
+              <Button variant="default" onClick={handleClose} type="button">إلغاء</Button>
             </Group>
           </Stack>
-        </form>
+        </Form>
       </Modal>
     </Stack>
   );
