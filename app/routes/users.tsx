@@ -10,6 +10,7 @@ import {
   Paper,
   ScrollArea,
   SimpleGrid,
+  Select,
   Stack,
   Table,
   Text,
@@ -18,6 +19,7 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
+import { DateInput } from '@mantine/dates';
 import { useDisclosure } from '@mantine/hooks';
 import { confirm } from '~/components/confirmation';
 import {
@@ -41,22 +43,30 @@ interface DirectoryUser {
   role: UserRole;
   status: UserStatus;
   lastActive: string;
+  expireDate: string | null;
 }
 
 const INITIAL_USERS: DirectoryUser[] = [
-  { id: 1, name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'مدير النظام', status: 'نشط', lastActive: 'الآن' },
-  { id: 2, name: 'سارة علي', email: 'sara.ali@example.com', role: 'مدير', status: 'نشط', lastActive: 'منذ 12 دقيقة' },
-  { id: 3, name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'محرر', status: 'نشط', lastActive: 'منذ ساعة' },
-  { id: 4, name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'مشاهد', status: 'موقوف', lastActive: 'منذ يومين' },
-  { id: 5, name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'محرر', status: 'نشط', lastActive: 'منذ 3 ساعات' },
-  { id: 6, name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'مشاهد', status: 'نشط', lastActive: 'أمس' },
-  { id: 7, name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'مدير', status: 'نشط', lastActive: 'منذ 5 ساعات' },
-  { id: 8, name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'محرر', status: 'موقوف', lastActive: 'منذ أسبوع' },
-  { id: 9, name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'مشاهد', status: 'نشط', lastActive: 'منذ 20 دقيقة' },
+  { id: 1, name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'مدير النظام', status: 'نشط', lastActive: 'الآن', expireDate: null },
+  { id: 2, name: 'سارة علي', email: 'sara.ali@example.com', role: 'مدير', status: 'نشط', lastActive: 'منذ 12 دقيقة', expireDate: null },
+  { id: 3, name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'محرر', status: 'نشط', lastActive: 'منذ ساعة', expireDate: null },
+  { id: 4, name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'مشاهد', status: 'موقوف', lastActive: 'منذ يومين', expireDate: null },
+  { id: 5, name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'محرر', status: 'نشط', lastActive: 'منذ 3 ساعات', expireDate: null },
+  { id: 6, name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'مشاهد', status: 'نشط', lastActive: 'أمس', expireDate: null },
+  { id: 7, name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'مدير', status: 'نشط', lastActive: 'منذ 5 ساعات', expireDate: null },
+  { id: 8, name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'محرر', status: 'موقوف', lastActive: 'منذ أسبوع', expireDate: null },
+  { id: 9, name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'مشاهد', status: 'نشط', lastActive: 'منذ 20 دقيقة', expireDate: null },
 ];
 
 const PAGE_SIZE = 6;
 const ROLES: UserRole[] = ['مدير النظام', 'مدير', 'محرر', 'مشاهد'];
+
+function formatExpireDate(value: string | null) {
+  if (!value) return 'غير محدد';
+  const date = new Date(`${value}T00:00:00`);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('ar', { dateStyle: 'medium' }).format(date);
+}
 
 export default function UsersPage() {
   const [users, setUsers] = useState(INITIAL_USERS);
@@ -68,10 +78,11 @@ export default function UsersPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('مشاهد');
+  const [expireDate, setExpireDate] = useState('');
 
   const query = search.trim().toLocaleLowerCase();
   const filteredUsers = users.filter((user) =>
-    [user.name, user.email, user.role, user.status]
+    [user.name, user.email, user.role, user.status, user.expireDate ?? '']
       .some((value) => value.toLocaleLowerCase().includes(query)),
   );
   const visibleUsers = filteredUsers.slice(0, visibleCount);
@@ -85,6 +96,7 @@ export default function UsersPage() {
     setName('');
     setEmail('');
     setRole('مشاهد');
+    setExpireDate('');
     openModal();
   }
 
@@ -94,6 +106,7 @@ export default function UsersPage() {
     setName(user.name);
     setEmail(user.email);
     setRole(user.role);
+    setExpireDate(user.expireDate ?? '');
     openModal();
   }
 
@@ -106,6 +119,7 @@ export default function UsersPage() {
       role,
       status: selectedUser?.status ?? 'نشط',
       lastActive: selectedUser?.lastActive ?? 'الآن',
+      expireDate: expireDate || null,
     };
 
     if (modalMode === 'edit') {
@@ -176,6 +190,7 @@ export default function UsersPage() {
                 <Table.Th>المستخدم</Table.Th>
                 <Table.Th>الدور</Table.Th>
                 <Table.Th>الحالة</Table.Th>
+                <Table.Th>تاريخ الانتهاء</Table.Th>
                 <Table.Th>آخر نشاط</Table.Th>
                 <Table.Th w={100}>الإجراءات</Table.Th>
               </Table.Tr>
@@ -200,6 +215,7 @@ export default function UsersPage() {
                       {user.status}
                     </Badge>
                   </Table.Td>
+                  <Table.Td><Text size="sm">{formatExpireDate(user.expireDate)}</Text></Table.Td>
                   <Table.Td><Text size="sm" c="dimmed">{user.lastActive}</Text></Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
@@ -219,7 +235,7 @@ export default function UsersPage() {
               ))}
               {visibleUsers.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={5}>
+                  <Table.Td colSpan={6}>
                     <Text ta="center" c="dimmed" py="xl">لا توجد نتائج مطابقة لبحثك.</Text>
                   </Table.Td>
                 </Table.Tr>
@@ -251,15 +267,26 @@ export default function UsersPage() {
           <Stack gap="md">
             <TextInput label="الاسم الكامل" placeholder="مثال: أحمد محمد" value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
             <TextInput label="البريد الإلكتروني" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
-            <Text size="sm" fw={500} mb={-10}>الدور</Text>
-            <select
-              aria-label="دور المستخدم"
+            <Select
+              label="الدور"
+              data={ROLES}
               value={role}
-              onChange={(event) => setRole(event.currentTarget.value as UserRole)}
-              style={{ height: 38, padding: '0 12px', border: '1px solid var(--mantine-color-default-border)', borderRadius: 4, background: 'var(--mantine-color-body)', color: 'var(--mantine-color-text)', font: 'inherit' }}
-            >
-              {ROLES.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
+              onChange={(value) => {
+                if (value && ROLES.some((option) => option === value)) {
+                  setRole(value);
+                }
+              }}
+              searchable
+              nothingFoundMessage="لا توجد أدوار مطابقة"
+            />
+            <DateInput
+              label="تاريخ الانتهاء"
+              placeholder="اختر تاريخ الانتهاء"
+              value={expireDate || null}
+              onChange={(value) => setExpireDate(value ?? '')}
+              valueFormat="DD/MM/YYYY"
+              clearable
+            />
             <Group justify="flex-start" mt="sm">
               <Button type="submit">{modalMode === 'edit' ? 'حفظ التعديلات' : 'إضافة المستخدم'}</Button>
               <Button variant="default" onClick={closeModal}>إلغاء</Button>
