@@ -26,20 +26,20 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
 export async function action({ request }: ActionFunctionArgs) {
   const formData = await request.formData();
-  const username = String(formData.get('username') || '').trim();
+  const login = String(formData.get('username') || '').trim();
   const password = String(formData.get('password') || '');
 
-  if (!username || !password) {
+  if (!login || !password) {
     return { error: 'يرجى إدخال اسم المستخدم وكلمة المرور' };
   }
 
   const user = await db
     .selectFrom('users')
     .select(['id', 'password_hash'])
-    .where('username', '=', username)
+    .where((eb) => eb.or([eb('username', '=', login), eb('email', '=', login.toLowerCase())]))
     .executeTakeFirst();
 
-  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
+  if (!user || !user.password_hash || !(await bcrypt.compare(password, user.password_hash))) {
     return { error: 'اسم المستخدم أو كلمة المرور غير صحيحة' };
   }
 

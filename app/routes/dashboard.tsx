@@ -7,13 +7,10 @@ import {
   Badge,
   Box,
   Burger,
-  Button,
-  Divider,
   Group,
   Menu,
   NavLink,
   ScrollArea,
-  Stack,
   Text,
   TextInput,
   Title,
@@ -27,10 +24,7 @@ import {
   IconFolder,
   IconKey,
   IconLogout,
-  IconPlus,
-  IconDownload,
   IconSearch,
-  IconSettings,
 } from '@tabler/icons-react';
 import { logout, requireUserId } from '~/session.server';
 
@@ -84,7 +78,6 @@ export async function action({ request }: ActionFunctionArgs) {
 
 export default function DashboardLayout() {
   const [navOpened, { toggle: toggleNav }] = useDisclosure();
-  const [asideOpened, { toggle: toggleAside }] = useDisclosure();
   const [search, setSearch] = useState('');
   const location = useLocation();
 
@@ -115,11 +108,6 @@ export default function DashboardLayout() {
         breakpoint: 'sm',
         collapsed: { mobile: !navOpened },
       }}
-      aside={{
-        width: 260,
-        breakpoint: 'md',
-        collapsed: { mobile: !asideOpened },
-      }}
       padding="md"
     >
       {/* TOP APP BAR */}
@@ -131,15 +119,6 @@ export default function DashboardLayout() {
           </Group>
 
           <Group gap="sm">
-            <Button
-              variant="light"
-              size="xs"
-              hiddenFrom="md"
-              onClick={toggleAside}
-            >
-              الإجراءات
-            </Button>
-
             {/* USER MENU */}
             <Menu width={220} position="bottom-end" shadow="md">
               <Menu.Target>
@@ -247,43 +226,6 @@ export default function DashboardLayout() {
       <AppShell.Main>
         <Outlet />
       </AppShell.Main>
-
-      {/* RIGHT/END INSPECTOR (ACTIONS LIST) */}
-      <AppShell.Aside p="md">
-        <Text fw={600} size="sm" mb="xs">
-          الإجراءات المتاحة
-        </Text>
-        <Divider mb="md" />
-        <Stack gap="xs">
-          <Button
-            fullWidth
-            justify="flex-start"
-            leftSection={<IconPlus size={16} />}
-            component={Link}
-            to="/dashboard/users?new=1"
-          >
-            إضافة سجل جديد
-          </Button>
-          <Button
-            fullWidth
-            variant="light"
-            justify="flex-start"
-            leftSection={<IconDownload size={16} />}
-            disabled
-          >
-            تصدير البيانات
-          </Button>
-          <Button
-            fullWidth
-            variant="subtle"
-            justify="flex-start"
-            leftSection={<IconSettings size={16} />}
-            disabled
-          >
-            إعدادات الصفحة
-          </Button>
-        </Stack>
-      </AppShell.Aside>
     </AppShell>
   );
 }
