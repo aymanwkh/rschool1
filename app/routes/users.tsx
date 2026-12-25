@@ -19,7 +19,6 @@ import {
   Title,
   Tooltip,
 } from '@mantine/core';
-import { DateInput } from '@mantine/dates';
 import { useDisclosure } from '@mantine/hooks';
 import { Form, redirect, useActionData, useFetcher, useLoaderData, useNavigation, useSearchParams } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
@@ -58,7 +57,6 @@ interface User {
   email: string;
   role: UserRole;
   status: UserStatus;
-  expireDate: string | null;
 }
 
 const PAGE_SIZE = 6;
@@ -74,33 +72,12 @@ function isStatus(value: string): value is UserStatus {
   return STATUSES.includes(value as UserStatus);
 }
 
-function normalizeExpireDate(value: string) {
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  // Accept ISO yyyy-mm-dd or dd/mm/yyyy-like already normalized by DateInput string
-  const isoMatch = trimmed.match(/^\d{4}-\d{2}-\d{2}$/);
-  if (isoMatch) return trimmed;
-  const parsed = new Date(trimmed);
-  if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toISOString().slice(0, 10);
-  }
-  return null;
-}
-
-function formatExpireDate(value: string | null) {
-  if (!value) return 'غير محدد';
-  const date = new Date(`${value}T00:00:00`);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('ar', { dateStyle: 'medium' }).format(date);
-}
-
 function toUser(row: {
   id: number;
   name: string;
   email: string;
   role: string;
   status: string;
-  expire_date: string | null;
 }): User {
   return {
     id: row.id,
@@ -108,20 +85,82 @@ function toUser(row: {
     email: row.email,
     role: isRole(row.role) ? row.role : 'viewer',
     status: isStatus(row.status) ? row.status : 'active',
-    expireDate: row.expire_date,
   };
 }
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  await requireUserId(request);
+async function loadUsersPage({ page: requestedPage, query: searchQuery }: { page: number; query: string }) {
+  const trimmedQuery = searchQuery.trim();
+  const normalizedQuery = trimmedQuery.toLocaleLowerCase();
 
-  const rows = await db
-    .selectFrom('users')
-    .select(['id', 'name', 'email', 'role', 'status', 'expire_date'])
+  let filteredQuery = db.selectFrom('users');
+  if (normalizedQuery) {
+    const pattern = `%${normalizedQuery}%`;
+    filteredQuery = filteredQuery.where((eb) => {
+      const conditions = [
+        eb('name', 'like', pattern),
+        eb('email', 'like', pattern),
+        eb('role', 'like', pattern),
+        eb('status', 'like', pattern),
+      ];
+
+
+      return eb.or(conditions);
+    });
+  }
+
+  const [stats, filteredCountRow] = await Promise.all([
+    db
+      .selectFrom('users')
+      .select((eb) => [
+        eb.fn.countAll<number>().as('total'),
+        eb.fn.count<number>('id').filterWhere('status', '=', 'active').as('active'),
+        eb.fn.count<number>('id').filterWhere('status', '=', 'suspended').as('suspended'),
+        eb
+          .fn.count<number>('id')
+          .filterWhere((eb) =>
+            eb.or([eb('role', '=', 'system_admin'), eb('role', '=', 'manager')]),
+          )
+          .as('administrators'),
+      ])
+      .executeTakeFirstOrThrow(),
+    filteredQuery
+      .select((eb) => eb.fn.countAll<number>().as('count'))
+      .executeTakeFirstOrThrow(),
+  ]);
+
+  const totalFiltered = Number(filteredCountRow.count);
+  const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
+  const page = Number.isInteger(requestedPage) && requestedPage > 0
+    ? Math.min(requestedPage, totalPages)
+    : 1;
+
+  const rows = await filteredQuery
+    .select(['id', 'name', 'email', 'role', 'status'])
     .orderBy('id', 'desc')
+    .limit(PAGE_SIZE)
+    .offset((page - 1) * PAGE_SIZE)
     .execute();
 
-  return { users: rows.map(toUser) };
+  return {
+    users: rows.map(toUser),
+    page,
+    totalPages,
+    totalFiltered,
+    query: trimmedQuery,
+    stats: {
+      total: Number(stats.total),
+      active: Number(stats.active),
+      suspended: Number(stats.suspended),
+      administrators: Number(stats.administrators),
+    },
+  };
+}
+
+type UsersPageData = Awaited<ReturnType<typeof loadUsersPage>>;
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  await requireUserId(request);
+  return loadUsersPage({ page: 1, query: '' });
 }
 
 export async function action({ request }: ActionFunctionArgs) {
@@ -130,11 +169,27 @@ export async function action({ request }: ActionFunctionArgs) {
   const formData = await request.formData();
   const intent = String(formData.get('intent') || '');
 
+  if (intent === 'load-more') {
+    const page = Number(formData.get('page'));
+    const query = String(formData.get('q') || '');
+    return {
+      kind: 'more' as const,
+      ...(await loadUsersPage({ page, query })),
+    };
+  }
+
+  if (intent === 'search') {
+    const query = formData.get('clear') === '1' ? '' : String(formData.get('q') || '');
+    return {
+      kind: 'search' as const,
+      ...(await loadUsersPage({ page: 1, query })),
+    };
+  }
+
   if (intent === 'create' || intent === 'update') {
     const name = String(formData.get('name') || '').trim();
     const email = String(formData.get('email') || '').trim().toLowerCase();
     const roleValue = String(formData.get('role') || '').trim();
-    const expireDate = normalizeExpireDate(String(formData.get('expireDate') || ''));
 
     if (!name || !email || !isRole(roleValue)) {
       return { error: 'بيانات غير صالحة.' };
@@ -150,7 +205,6 @@ export async function action({ request }: ActionFunctionArgs) {
           password_hash: null,
           role: roleValue,
           status: 'active',
-          expire_date: expireDate,
         })
         .execute();
       return { success: true as const };
@@ -167,7 +221,6 @@ export async function action({ request }: ActionFunctionArgs) {
         name,
         email,
         role: roleValue,
-        expire_date: expireDate,
       })
       .where('id', '=', id)
       .execute();
@@ -189,22 +242,62 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function UsersPage() {
-  const { users } = useLoaderData<typeof loader>();
+  const loaderData = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const deleteFetcher = useFetcher();
+  const loadMoreFetcher = useFetcher<typeof action>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [search, setSearch] = useState('');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('viewer');
-  const [expireDate, setExpireDate] = useState('');
 
   const isSaving = navigation.state === 'submitting';
+
+  const searchData =
+    actionData && 'kind' in actionData && actionData.kind === 'search'
+      ? actionData
+      : null;
+  const baseData: UsersPageData = searchData ?? loaderData;
+
+  const [paginationState, setPaginationState] = useState<{
+    base: UsersPageData;
+    extraUsers: User[];
+    loadedPage: number;
+  }>(() => ({ base: baseData, extraUsers: [], loadedPage: baseData.page }));
+
+  const currentPagination =
+    paginationState.base === baseData
+      ? paginationState
+      : { base: baseData, extraUsers: [], loadedPage: baseData.page };
+  const { extraUsers, loadedPage } = currentPagination;
+
+  useEffect(() => {
+    setPaginationState({ base: baseData, extraUsers: [], loadedPage: baseData.page });
+  }, [baseData]);
+
+  useEffect(() => {
+    const data = loadMoreFetcher.data;
+    if (!data || !('kind' in data) || data.kind !== 'more') {
+      return;
+    }
+
+    setPaginationState((prev) => {
+      if (prev.base !== baseData || data.query !== baseData.query || data.page <= prev.loadedPage) {
+        return prev;
+      }
+
+      return {
+        base: baseData,
+        extraUsers: [...prev.extraUsers, ...data.users],
+        loadedPage: data.page,
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadMoreFetcher.data]);
 
   useEffect(() => {
     if (actionData && 'success' in actionData && actionData.success) {
@@ -222,22 +315,16 @@ export default function UsersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  const query = search.trim().toLocaleLowerCase();
-  const filteredUsers = users.filter((user) =>
-    [
-      user.name,
-      user.email,
-      user.role,
-      ROLE_LABELS[user.role],
-      user.status,
-      STATUS_LABELS[user.status],
-      user.expireDate ?? '',
-    ].some((value) => value.toLocaleLowerCase().includes(query)),
-  );
-  const visibleUsers = filteredUsers.slice(0, visibleCount);
-  const activeCount = users.filter((user) => user.status === 'active').length;
-  const inactiveCount = users.length - activeCount;
-  const administratorCount = users.filter((user) => user.role === 'system_admin' || user.role === 'manager').length;
+  const users = [...baseData.users, ...extraUsers];
+  const { query, totalFiltered, stats } = baseData;
+  const hasMore = loadedPage < baseData.totalPages;
+
+  function handleLoadMore() {
+    loadMoreFetcher.submit(
+      { intent: 'load-more', page: String(loadedPage + 1), q: query },
+      { method: 'post', defaultShouldRevalidate: false },
+    );
+  }
 
   function startCreate() {
     setModalMode('create');
@@ -245,7 +332,6 @@ export default function UsersPage() {
     setName('');
     setEmail('');
     setRole('viewer');
-    setExpireDate('');
     openModal();
   }
 
@@ -255,7 +341,6 @@ export default function UsersPage() {
     setName(user.name);
     setEmail(user.email);
     setRole(user.role);
-    setExpireDate(user.expireDate ?? '');
     openModal();
   }
 
@@ -300,10 +385,10 @@ export default function UsersPage() {
       </Group>
 
       <SimpleGrid cols={{ base: 2, sm: 2, lg: 4 }} spacing="sm">
-        <SummaryItem label="إجمالي المستخدمين" value={users.length} icon={<IconUsers size={19} />} color="teal" />
-        <SummaryItem label="حسابات نشطة" value={activeCount} icon={<IconUserCheck size={19} />} color="green" />
-        <SummaryItem label="حسابات موقوفة" value={inactiveCount} icon={<IconUserOff size={19} />} color="orange" />
-        <SummaryItem label="مديرون" value={administratorCount} icon={<IconShieldCheck size={19} />} color="blue" />
+        <SummaryItem label="إجمالي المستخدمين" value={stats.total} icon={<IconUsers size={19} />} color="teal" />
+        <SummaryItem label="حسابات نشطة" value={stats.active} icon={<IconUserCheck size={19} />} color="green" />
+        <SummaryItem label="حسابات موقوفة" value={stats.suspended} icon={<IconUserOff size={19} />} color="orange" />
+        <SummaryItem label="مديرون" value={stats.administrators} icon={<IconShieldCheck size={19} />} color="blue" />
       </SimpleGrid>
 
       <Paper withBorder radius="sm" p={0}>
@@ -312,17 +397,26 @@ export default function UsersPage() {
             <Text fw={600}>قائمة المستخدمين</Text>
             <Text size="xs" c="dimmed" mt={3}>ابحث بالاسم أو البريد الإلكتروني أو الدور</Text>
           </Box>
-          <TextInput
-            aria-label="البحث عن مستخدم"
-            placeholder="بحث عن مستخدم..."
-            leftSection={<IconSearch size={16} />}
-            value={search}
-            onChange={(event) => {
-              setSearch(event.currentTarget.value);
-              setVisibleCount(PAGE_SIZE);
-            }}
-            w={{ base: '100%', sm: 300 }}
-          />
+          <Form method="post" role="search" defaultShouldRevalidate={false}>
+            <input type="hidden" name="intent" value="search" />
+            <Group gap="xs" wrap="nowrap">
+              <TextInput
+                key={query}
+                aria-label="البحث عن مستخدم"
+                placeholder="بحث عن مستخدم..."
+                name="q"
+                defaultValue={query}
+                leftSection={<IconSearch size={16} />}
+                w={{ base: '100%', sm: 300 }}
+              />
+              <Button type="submit" variant="light">بحث</Button>
+              {query && (
+                <Button type="submit" name="clear" value="1" variant="subtle" color="gray">
+                  مسح
+                </Button>
+              )}
+            </Group>
+          </Form>
         </Group>
 
         <ScrollArea>
@@ -332,12 +426,11 @@ export default function UsersPage() {
                 <Table.Th>المستخدم</Table.Th>
                 <Table.Th>الدور</Table.Th>
                 <Table.Th>الحالة</Table.Th>
-                <Table.Th>تاريخ الانتهاء</Table.Th>
                 <Table.Th w={100}>الإجراءات</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {visibleUsers.map((user) => (
+              {users.map((user) => (
                 <Table.Tr key={user.id}>
                   <Table.Td>
                     <Group gap="sm" wrap="nowrap">
@@ -356,7 +449,6 @@ export default function UsersPage() {
                       {STATUS_LABELS[user.status]}
                     </Badge>
                   </Table.Td>
-                  <Table.Td><Text size="sm">{formatExpireDate(user.expireDate)}</Text></Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
                       <Tooltip label="تعديل المستخدم">
@@ -379,9 +471,9 @@ export default function UsersPage() {
                   </Table.Td>
                 </Table.Tr>
               ))}
-              {visibleUsers.length === 0 && (
+              {users.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={5}>
+                  <Table.Td colSpan={4}>
                     <Text ta="center" c="dimmed" py="xl">لا توجد نتائج مطابقة لبحثك.</Text>
                   </Table.Td>
                 </Table.Tr>
@@ -392,10 +484,15 @@ export default function UsersPage() {
 
         <Group justify="space-between" px="md" py="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
           <Text size="xs" c="dimmed">
-            عرض {visibleUsers.length} من {filteredUsers.length} مستخدم
+            عرض {users.length} من {totalFiltered} مستخدم
           </Text>
-          {visibleUsers.length < filteredUsers.length && (
-            <Button variant="subtle" size="xs" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}>
+          {hasMore && (
+            <Button
+              variant="subtle"
+              size="xs"
+              onClick={handleLoadMore}
+              loading={loadMoreFetcher.state !== 'idle'}
+            >
               تحميل المزيد
             </Button>
           )}
@@ -428,15 +525,6 @@ export default function UsersPage() {
               searchable
               nothingFoundMessage="لا توجد أدوار مطابقة"
             />
-            <DateInput
-              label="تاريخ الانتهاء"
-              placeholder="اختر تاريخ الانتهاء"
-              value={expireDate || null}
-              onChange={(value) => setExpireDate(value ?? '')}
-              valueFormat="DD/MM/YYYY"
-              clearable
-            />
-            <input type="hidden" name="expireDate" value={expireDate} />
             <Group justify="flex-start" mt="sm">
               <Button type="submit" loading={isSaving}>{modalMode === 'edit' ? 'حفظ التعديلات' : 'إضافة المستخدم'}</Button>
               <Button variant="default" onClick={handleClose} type="button">إلغاء</Button>

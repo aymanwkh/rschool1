@@ -10,7 +10,6 @@ export interface UserTable {
   password_hash: string | null;
   role: string;
   status: string;
-  expire_date: string | null;
 }
 
 export interface DatabaseSchema {
@@ -31,8 +30,7 @@ const USERS_TABLE_SQL = `
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT,
     role TEXT NOT NULL DEFAULT 'viewer',
-    status TEXT NOT NULL DEFAULT 'active',
-    expire_date TEXT
+    status TEXT NOT NULL DEFAULT 'active'
   );
 `;
 
@@ -66,8 +64,7 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
         username TEXT NOT NULL UNIQUE,
         password_hash TEXT,
         role TEXT NOT NULL DEFAULT 'viewer',
-        status TEXT NOT NULL DEFAULT 'active',
-        expire_date TEXT
+        status TEXT NOT NULL DEFAULT 'active'
       );
     `);
 
@@ -76,18 +73,17 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
 
     if (hadDirectoryUsers) {
       const directoryUsers = sqliteDb
-        .prepare('SELECT name, email, role, status, expire_date FROM directory_users')
+        .prepare('SELECT name, email, role, status FROM directory_users')
         .all() as {
         name: string;
         email: string;
         role: string;
         status: string;
-        expire_date: string | null;
       }[];
 
       const insertDirectoryUser = sqliteDb.prepare(`
-        INSERT INTO users_merged (name, email, username, password_hash, role, status, expire_date)
-        VALUES (@name, @email, @email, NULL, @role, @status, @expire_date)
+        INSERT INTO users_merged (name, email, username, password_hash, role, status)
+        VALUES (@name, @email, @email, NULL, @role, @status)
       `);
 
       for (const row of directoryUsers) {
@@ -105,8 +101,8 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
         .all() as { username: string; password_hash: string | null }[];
 
       const insertAuthUser = sqliteDb.prepare(`
-        INSERT INTO users_merged (name, email, username, password_hash, role, status, expire_date)
-        VALUES (@name, @email, @username, @password_hash, @role, 'active', NULL)
+        INSERT INTO users_merged (name, email, username, password_hash, role, status)
+        VALUES (@name, @email, @username, @password_hash, @role, 'active')
       `);
 
       for (const row of authUsers) {
@@ -148,16 +144,20 @@ if (columnNames('users').includes('last_active')) {
   sqliteDb.exec('ALTER TABLE users DROP COLUMN last_active;');
 }
 
+if (columnNames('users').includes('expire_date')) {
+  sqliteDb.exec('ALTER TABLE users DROP COLUMN expire_date;');
+}
+
 // Seed default auth user if missing
 const existingAdmin = sqliteDb.prepare('SELECT id FROM users WHERE username = ?').get('admin');
 if (!existingAdmin) {
   const hash = bcrypt.hashSync('password123', 10);
   sqliteDb
     .prepare(
-      `INSERT INTO users (name, email, username, password_hash, role, status, expire_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (name, email, username, password_hash, role, status)
+       VALUES (?, ?, ?, ?, ?, ?)`,
     )
-    .run('مدير النظام', 'admin@example.com', 'admin', hash, 'system_admin', 'active', null);
+    .run('مدير النظام', 'admin@example.com', 'admin', hash, 'system_admin', 'active');
 }
 
 // Seed default directory-style users only for a brand-new database
@@ -167,20 +167,20 @@ const hasSeedUsers = Boolean(
 );
 if (!hadDirectoryUsers && !hadUsers && userCount.count > 0 && !hasSeedUsers) {
   const seedUsers = [
-    { name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'system_admin', status: 'active', expire_date: null },
-    { name: 'سارة علي', email: 'sara.ali@example.com', role: 'manager', status: 'active', expire_date: null },
-    { name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'editor', status: 'active', expire_date: null },
-    { name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'viewer', status: 'suspended', expire_date: null },
-    { name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'editor', status: 'active', expire_date: null },
-    { name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'viewer', status: 'active', expire_date: null },
-    { name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'manager', status: 'active', expire_date: null },
-    { name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'editor', status: 'suspended', expire_date: null },
-    { name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'viewer', status: 'active', expire_date: null },
+    { name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'system_admin', status: 'active' },
+    { name: 'سارة علي', email: 'sara.ali@example.com', role: 'manager', status: 'active' },
+    { name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'editor', status: 'active' },
+    { name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'viewer', status: 'suspended' },
+    { name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'editor', status: 'active' },
+    { name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'viewer', status: 'active' },
+    { name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'manager', status: 'active' },
+    { name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'editor', status: 'suspended' },
+    { name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'viewer', status: 'active' },
   ];
 
   const insert = sqliteDb.prepare(`
-    INSERT INTO users (name, email, username, password_hash, role, status, expire_date)
-    VALUES (@name, @email, @email, NULL, @role, @status, @expire_date)
+    INSERT INTO users (name, email, username, password_hash, role, status)
+    VALUES (@name, @email, @email, NULL, @role, @status)
   `);
   const insertMany = sqliteDb.transaction((rows: typeof seedUsers) => {
     for (const row of rows) insert.run(row);
