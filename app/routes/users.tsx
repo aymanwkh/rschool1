@@ -20,9 +20,8 @@ import {
   Tooltip,
 } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
-import { Form, redirect, useActionData, useFetcher, useLoaderData, useNavigation, useSearchParams } from 'react-router';
+import { Form, useActionData, useFetcher, useLoaderData, useNavigation, useSearchParams } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
-import { confirm } from '~/components/confirmation';
 import { db } from '~/db.server';
 import { requireUserId } from '~/session.server';
 import {
@@ -35,7 +34,8 @@ import {
   IconUserOff,
   IconUsers,
 } from '@tabler/icons-react';
-
+import { notify } from "~/utils/notify";
+import { confirmAction } from '~/utils/confirm';
 type UserRole = 'system_admin' | 'manager' | 'editor' | 'viewer';
 type UserStatus = 'active' | 'suspended';
 
@@ -204,7 +204,7 @@ export async function action({ request }: ActionFunctionArgs) {
           status: 'active',
         })
         .execute();
-      return { success: true as const };
+      return { success: true as const, intent: 'create' as const };
     }
 
     const id = Number(formData.get('id'));
@@ -222,7 +222,7 @@ export async function action({ request }: ActionFunctionArgs) {
       .where('id', '=', id)
       .execute();
 
-    return { success: true as const };
+    return { success: true as const, intent: 'update' as const };
   }
 
   if (intent === 'delete') {
@@ -232,7 +232,7 @@ export async function action({ request }: ActionFunctionArgs) {
     }
 
     await db.deleteFrom('users').where('id', '=', id).execute();
-    return redirect('/dashboard/users');
+    return { success: true as const, intent: 'delete' as const };
   }
 
   return { error: 'إجراء غير معروف.' };
@@ -299,8 +299,24 @@ export default function UsersPage() {
   useEffect(() => {
     if (actionData && 'success' in actionData && actionData.success) {
       closeModal();
+      const message = actionData.intent === 'create' ? 'تم انشاء المستخدم' : 'تم تحديث المستخدم';
+      notify.success(message);
     }
   }, [actionData, closeModal]);
+
+  useEffect(() => {
+    if (actionData && 'error' in actionData && typeof actionData.error === 'string') {
+      notify.error(actionData.error);
+    }
+  }, [actionData]);
+
+  useEffect(() => {
+    const data = deleteFetcher.data;
+    if (!data || !('success' in data) || !data.success) {
+      return;
+    }
+    notify.success('تم حذف المستخدم');
+  }, [deleteFetcher.data]);
 
   useEffect(() => {
     if (searchParams.get('new') === '1') {
@@ -342,14 +358,7 @@ export default function UsersPage() {
   }
 
   async function startDelete(user: User) {
-    const confirmed = await confirm({
-      title: 'حذف المستخدم',
-      message: <>هل تريد حذف حساب <strong>{user.name}</strong>؟ لا يمكن التراجع عن هذا الإجراء.</>,
-      confirmLabel: 'حذف المستخدم',
-      tone: 'danger',
-    });
-
-    if (confirmed) {
+    if (await confirmAction('حذف مستخدم', 'هل انت متأكد؟')) {
       deleteFetcher.submit(
         { intent: 'delete', id: String(user.id) },
         { method: 'post' },

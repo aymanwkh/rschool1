@@ -1,7 +1,10 @@
 import { Links, Meta, Outlet, Scripts, ScrollRestoration } from 'react-router';
 import { ColorSchemeScript, DirectionProvider, MantineProvider, createTheme } from '@mantine/core';
+import { Notifications } from '@mantine/notifications';
+import { ModalsProvider } from '@mantine/modals';
 import '@mantine/core/styles.css';
 import '@mantine/dates/styles.css';
+import '@mantine/notifications/styles.css';
 
 const theme = createTheme({
   fontFamily: 'Tahoma, Arial, sans-serif',
@@ -20,7 +23,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
       <body>
         <DirectionProvider initialDirection="rtl" detectDirection={false}>
           <MantineProvider theme={theme}>
-            {children}
+            <ModalsProvider>
+              {children}
+            </ModalsProvider>
+            <Notifications />
           </MantineProvider>
         </DirectionProvider>
         <ScrollRestoration />
