@@ -99,10 +99,7 @@ async function loadUsersPage({ page: requestedPage, query: searchQuery }: { page
       const conditions = [
         eb('name', 'like', pattern),
         eb('email', 'like', pattern),
-        eb('role', 'like', pattern),
-        eb('status', 'like', pattern),
       ];
-
 
       return eb.or(conditions);
     });
@@ -395,7 +392,7 @@ export default function UsersPage() {
         <Group justify="space-between" p="md" gap="md" wrap="wrap">
           <Box>
             <Text fw={600}>قائمة المستخدمين</Text>
-            <Text size="xs" c="dimmed" mt={3}>ابحث بالاسم أو البريد الإلكتروني أو الدور</Text>
+            <Text size="xs" c="dimmed" mt={3}>ابحث بالاسم أو البريد الإلكتروني</Text>
           </Box>
           <Form method="post" role="search" defaultShouldRevalidate={false}>
             <input type="hidden" name="intent" value="search" />
