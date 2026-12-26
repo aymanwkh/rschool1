@@ -65,6 +65,11 @@ const NAV_DATA: NavItem[] = [
     to: '/dashboard/countries',
     icon: <IconGlobe size={18} />,
   },
+  {
+    label: 'dashboard.classes',
+    to: '/dashboard/classes',
+    icon: <IconFolder size={18} />,
+  },
 ];
 
 export async function loader({ request }: LoaderFunctionArgs) {

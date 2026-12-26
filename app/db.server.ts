@@ -18,9 +18,18 @@ export interface CountryTable {
   phone_code: string;
 }
 
+export type ClassStage = 'primary' | 'secondary';
+
+export interface ClassTable {
+  id: Generated<number>;
+  name: string;
+  stage: ClassStage;
+}
+
 export interface DatabaseSchema {
   users: UserTable;
   countries: CountryTable;
+  classes: ClassTable;
 }
 
 const sqliteDb = new Database('app.db');
@@ -46,6 +55,14 @@ const COUNTRIES_TABLE_SQL = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     phone_code TEXT NOT NULL
+  );
+`;
+
+const CLASSES_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS classes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'primary'
   );
 `;
 
@@ -155,6 +172,13 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
 
 sqliteDb.exec(USERS_TABLE_SQL);
 sqliteDb.exec(COUNTRIES_TABLE_SQL);
+sqliteDb.exec(CLASSES_TABLE_SQL);
+
+// Add stage column to classes if missing (migration for existing databases)
+if (tableExists('classes') && !columnNames('classes').includes('stage')) {
+  sqliteDb.exec("ALTER TABLE classes ADD COLUMN stage TEXT NOT NULL DEFAULT 'primary'");
+}
+
 
 // Seed default countries if the table is empty
 const existingCountryCount = sqliteDb

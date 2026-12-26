@@ -17,11 +17,11 @@ import { useDisclosure } from '@mantine/hooks';
 import { Form, useActionData, useFetcher, useLoaderData, useNavigation } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import { IconEdit, IconPlus, IconSearch, IconTrash } from '@tabler/icons-react';
 import { db } from '~/db.server';
 import { requireUserId } from '~/session.server';
 import { notify } from '~/utils/notify';
 import { confirmAction } from '~/utils/confirm';
-import { IconEdit, IconPlus, IconTrash } from '@tabler/icons-react';
 
 interface Country {
   id: number;
@@ -31,9 +31,17 @@ interface Country {
 
 const PAGE_SIZE = 6;
 
-async function loadCountriesPage(requestedPage: number) {
-  const countRow = await db
-    .selectFrom('countries')
+async function loadCountriesPage({ page: requestedPage, query }: { page: number; query: string }) {
+  const trimmedQuery = query.trim();
+  let filtered = db.selectFrom('countries');
+  if (trimmedQuery) {
+    const pattern = `%${trimmedQuery}%`;
+    filtered = filtered.where((eb) =>
+      eb.or([eb('name', 'like', pattern), eb('phone_code', 'like', pattern)]),
+    );
+  }
+
+  const countRow = await filtered
     .select((eb) => eb.fn.countAll<number>().as('count'))
     .executeTakeFirstOrThrow();
   const total = Number(countRow.count);
@@ -41,20 +49,21 @@ async function loadCountriesPage(requestedPage: number) {
   const page = Number.isInteger(requestedPage) && requestedPage > 0
     ? Math.min(requestedPage, totalPages)
     : 1;
-  const countries = await db
-    .selectFrom('countries')
+  const countries = await filtered
     .select(['id', 'name', 'phone_code'])
     .orderBy('id', 'asc')
     .limit(PAGE_SIZE)
     .offset((page - 1) * PAGE_SIZE)
     .execute();
 
-  return { countries, page, totalPages, total };
+  return { countries, page, totalPages, total, query: trimmedQuery };
 }
+
+type CountriesPageData = Awaited<ReturnType<typeof loadCountriesPage>>;
 
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireUserId(request);
-  return loadCountriesPage(1);
+  return loadCountriesPage({ page: 1, query: '' });
 }
 
 export async function action({ request }: ActionFunctionArgs) {
@@ -64,9 +73,18 @@ export async function action({ request }: ActionFunctionArgs) {
 
   if (intent === 'load-more') {
     const page = Number(formData.get('page'));
+    const query = String(formData.get('q') || '');
     return {
       kind: 'more' as const,
-      ...(await loadCountriesPage(page)),
+      ...(await loadCountriesPage({ page, query })),
+    };
+  }
+
+  if (intent === 'search') {
+    const query = formData.get('clear') === '1' ? '' : String(formData.get('q') || '');
+    return {
+      kind: 'search' as const,
+      ...(await loadCountriesPage({ page: 1, query })),
     };
   }
 
@@ -127,20 +145,25 @@ export default function CountriesPage() {
   const [phoneCode, setPhoneCode] = useState('');
   const isSaving = navigation.state === 'submitting';
 
+  const searchData =
+    actionData && 'kind' in actionData && actionData.kind === 'search' ? actionData : null;
+  const baseData: CountriesPageData = searchData ?? loaderData;
+
   const [paginationState, setPaginationState] = useState<{
-    base: typeof loaderData;
+    base: CountriesPageData;
     extraCountries: Country[];
     loadedPage: number;
-  }>(() => ({ base: loaderData, extraCountries: [], loadedPage: loaderData.page }));
+  }>(() => ({ base: baseData, extraCountries: [], loadedPage: baseData.page }));
+
   const currentPagination =
-    paginationState.base === loaderData
+    paginationState.base === baseData
       ? paginationState
-      : { base: loaderData, extraCountries: [], loadedPage: loaderData.page };
+      : { base: baseData, extraCountries: [], loadedPage: baseData.page };
   const { extraCountries, loadedPage } = currentPagination;
 
   useEffect(() => {
-    setPaginationState({ base: loaderData, extraCountries: [], loadedPage: loaderData.page });
-  }, [loaderData]);
+    setPaginationState({ base: baseData, extraCountries: [], loadedPage: baseData.page });
+  }, [baseData]);
 
   useEffect(() => {
     const data = loadMoreFetcher.data;
@@ -149,12 +172,11 @@ export default function CountriesPage() {
     }
 
     setPaginationState((prev) => {
-      if (prev.base !== loaderData || data.page <= prev.loadedPage) {
+      if (prev.base !== baseData || data.query !== baseData.query || data.page <= prev.loadedPage) {
         return prev;
       }
-
       return {
-        base: loaderData,
+        base: baseData,
         extraCountries: [...prev.extraCountries, ...data.countries],
         loadedPage: data.page,
       };
@@ -222,12 +244,12 @@ export default function CountriesPage() {
     }
   }
 
-  const countries = [...loaderData.countries, ...extraCountries];
-  const hasMore = loadedPage < loaderData.totalPages;
+  const countries = [...baseData.countries, ...extraCountries];
+  const hasMore = loadedPage < baseData.totalPages;
 
   function handleLoadMore() {
     loadMoreFetcher.submit(
-      { intent: 'load-more', page: String(loadedPage + 1) },
+      { intent: 'load-more', page: String(loadedPage + 1), q: baseData.query },
       { method: 'post', defaultShouldRevalidate: false },
     );
   }
@@ -244,6 +266,27 @@ export default function CountriesPage() {
       </Group>
 
       <Paper withBorder radius="sm" p={0}>
+        <Box p="md" style={{ borderBottom: '1px solid var(--mantine-color-default-border)' }}>
+          <Form method="post" role="search" defaultShouldRevalidate={false}>
+            <input type="hidden" name="intent" value="search" />
+            <Group gap="sm" align="flex-end">
+              <TextInput
+                key={baseData.query}
+                name="q"
+                placeholder={t('countries.searchPlaceholder')}
+                defaultValue={baseData.query}
+                leftSection={<IconSearch size={16} />}
+                style={{ flex: 1 }}
+              />
+              <Button type="submit" variant="light">{t('countries.search')}</Button>
+              {baseData.query && (
+                <Button type="submit" name="clear" value="1" variant="subtle" color="gray">
+                  {t('countries.clear')}
+                </Button>
+              )}
+            </Group>
+          </Form>
+        </Box>
         <ScrollArea>
           <Table verticalSpacing="sm" horizontalSpacing="md">
             <Table.Thead>
@@ -292,7 +335,7 @@ export default function CountriesPage() {
         </ScrollArea>
         <Group justify="space-between" px="md" py="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
           <Text size="xs" c="dimmed">
-            {t('countries.viewingCount', { count: countries.length, total: loaderData.total })}
+            {t('countries.viewingCount', { count: countries.length, total: baseData.total })}
           </Text>
           {hasMore && (
             <Button
