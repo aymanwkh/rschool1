@@ -12,8 +12,15 @@ export interface UserTable {
   status: string;
 }
 
+export interface CountryTable {
+  id: Generated<number>;
+  name: string;
+  phone_code: string;
+}
+
 export interface DatabaseSchema {
   users: UserTable;
+  countries: CountryTable;
 }
 
 const sqliteDb = new Database('app.db');
@@ -31,6 +38,14 @@ const USERS_TABLE_SQL = `
     password_hash TEXT,
     role TEXT NOT NULL DEFAULT 'viewer',
     status TEXT NOT NULL DEFAULT 'active'
+  );
+`;
+
+const COUNTRIES_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS countries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone_code TEXT NOT NULL
   );
 `;
 
@@ -139,6 +154,27 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
 }
 
 sqliteDb.exec(USERS_TABLE_SQL);
+sqliteDb.exec(COUNTRIES_TABLE_SQL);
+
+// Seed default countries if the table is empty
+const existingCountryCount = sqliteDb
+  .prepare('SELECT COUNT(*) as count FROM countries')
+  .get() as { count: number };
+if (existingCountryCount.count === 0) {
+  const insertCountry = sqliteDb.prepare(
+    'INSERT INTO countries (name, phone_code) VALUES (?, ?)',
+  );
+  const countries = [
+    { name: 'السعودية', phone_code: '+966' },
+    { name: 'مصر', phone_code: '+20' },
+    { name: 'الإمارات', phone_code: '+971' },
+    { name: 'الكويت', phone_code: '+965' },
+    { name: 'الولايات المتحدة', phone_code: '+1' },
+  ];
+  for (const row of countries) {
+    insertCountry.run(row);
+  }
+}
 
 if (columnNames('users').includes('last_active')) {
   sqliteDb.exec('ALTER TABLE users DROP COLUMN last_active;');

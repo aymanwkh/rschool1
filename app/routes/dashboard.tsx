@@ -22,6 +22,7 @@ import {
   IconChevronDown,
   IconFileText,
   IconFolder,
+  IconGlobe,
   IconKey,
   IconLogout,
   IconSearch,
@@ -58,6 +59,11 @@ const NAV_DATA: NavItem[] = [
       { label: 'dashboard.reports.monthly', to: '/dashboard/reports/monthly' },
       { label: 'dashboard.reports.audit', to: '/dashboard/reports/audit' },
     ],
+  },
+  {
+    label: 'dashboard.countries',
+    to: '/dashboard/countries',
+    icon: <IconGlobe size={18} />,
   },
 ];
 
