@@ -94,5 +94,7 @@
   "countries.notify.delete": "تم حذف الدولة",
   "countries.editTitle": "تعديل الدولة",
   "countries.empty": "لا توجل دول مسجلة.",
+  "countries.viewingCount": "عرض {{count}} من {{total}} دولة",
+  "countries.loadMore": "تحميل المزيد",
   "dashboard.countries": "الدول"
 }

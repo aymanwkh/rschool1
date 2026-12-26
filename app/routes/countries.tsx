@@ -29,23 +29,46 @@ interface Country {
   phone_code: string;
 }
 
-async function loadCountries() {
-  return db
+const PAGE_SIZE = 6;
+
+async function loadCountriesPage(requestedPage: number) {
+  const countRow = await db
+    .selectFrom('countries')
+    .select((eb) => eb.fn.countAll<number>().as('count'))
+    .executeTakeFirstOrThrow();
+  const total = Number(countRow.count);
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const page = Number.isInteger(requestedPage) && requestedPage > 0
+    ? Math.min(requestedPage, totalPages)
+    : 1;
+  const countries = await db
     .selectFrom('countries')
     .select(['id', 'name', 'phone_code'])
     .orderBy('id', 'asc')
+    .limit(PAGE_SIZE)
+    .offset((page - 1) * PAGE_SIZE)
     .execute();
+
+  return { countries, page, totalPages, total };
 }
 
 export async function loader({ request }: LoaderFunctionArgs) {
   await requireUserId(request);
-  return loadCountries();
+  return loadCountriesPage(1);
 }
 
 export async function action({ request }: ActionFunctionArgs) {
   await requireUserId(request);
   const formData = await request.formData();
   const intent = String(formData.get('intent') || '');
+
+  if (intent === 'load-more') {
+    const page = Number(formData.get('page'));
+    return {
+      kind: 'more' as const,
+      ...(await loadCountriesPage(page)),
+    };
+  }
 
   if (intent === 'create') {
     const name = String(formData.get('name') || '').trim();
@@ -96,12 +119,48 @@ export default function CountriesPage() {
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const deleteFetcher = useFetcher();
+  const loadMoreFetcher = useFetcher<typeof action>();
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [selectedCountry, setSelectedCountry] = useState<Country | null>(null);
   const [name, setName] = useState('');
   const [phoneCode, setPhoneCode] = useState('');
   const isSaving = navigation.state === 'submitting';
+
+  const [paginationState, setPaginationState] = useState<{
+    base: typeof loaderData;
+    extraCountries: Country[];
+    loadedPage: number;
+  }>(() => ({ base: loaderData, extraCountries: [], loadedPage: loaderData.page }));
+  const currentPagination =
+    paginationState.base === loaderData
+      ? paginationState
+      : { base: loaderData, extraCountries: [], loadedPage: loaderData.page };
+  const { extraCountries, loadedPage } = currentPagination;
+
+  useEffect(() => {
+    setPaginationState({ base: loaderData, extraCountries: [], loadedPage: loaderData.page });
+  }, [loaderData]);
+
+  useEffect(() => {
+    const data = loadMoreFetcher.data;
+    if (!data || !('kind' in data) || data.kind !== 'more') {
+      return;
+    }
+
+    setPaginationState((prev) => {
+      if (prev.base !== loaderData || data.page <= prev.loadedPage) {
+        return prev;
+      }
+
+      return {
+        base: loaderData,
+        extraCountries: [...prev.extraCountries, ...data.countries],
+        loadedPage: data.page,
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadMoreFetcher.data]);
 
   useEffect(() => {
     if (actionData && 'success' in actionData && actionData.success) {
@@ -163,7 +222,15 @@ export default function CountriesPage() {
     }
   }
 
-  const countries = loaderData as Country[];
+  const countries = [...loaderData.countries, ...extraCountries];
+  const hasMore = loadedPage < loaderData.totalPages;
+
+  function handleLoadMore() {
+    loadMoreFetcher.submit(
+      { intent: 'load-more', page: String(loadedPage + 1) },
+      { method: 'post', defaultShouldRevalidate: false },
+    );
+  }
 
   return (
     <Stack gap="lg" py="sm">
@@ -223,6 +290,21 @@ export default function CountriesPage() {
             </Table.Tbody>
           </Table>
         </ScrollArea>
+        <Group justify="space-between" px="md" py="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+          <Text size="xs" c="dimmed">
+            {t('countries.viewingCount', { count: countries.length, total: loaderData.total })}
+          </Text>
+          {hasMore && (
+            <Button
+              variant="subtle"
+              size="xs"
+              onClick={handleLoadMore}
+              loading={loadMoreFetcher.state !== 'idle'}
+            >
+              {t('countries.loadMore')}
+            </Button>
+          )}
+        </Group>
       </Paper>
 
       <Modal
