@@ -13,6 +13,7 @@ import {
 } from '@mantine/core';
 import { IconAlertCircle } from '@tabler/icons-react';
 import bcrypt from 'bcryptjs';
+import { useTranslation } from 'react-i18next';
 import { db } from '../db.server';
 import { createUserSession, getUserSession } from '../session.server';
 
@@ -30,7 +31,7 @@ export async function action({ request }: ActionFunctionArgs) {
   const password = String(formData.get('password') || '');
 
   if (!login || !password) {
-    return { error: 'يرجى إدخال اسم المستخدم وكلمة المرور' };
+    return { error: 'login.error.required' };
   }
 
   const user = await db
@@ -40,13 +41,14 @@ export async function action({ request }: ActionFunctionArgs) {
     .executeTakeFirst();
 
   if (!user || !user.password_hash || !(await bcrypt.compare(password, user.password_hash))) {
-    return { error: 'اسم المستخدم أو كلمة المرور غير صحيحة' };
+    return { error: 'login.error.invalid' };
   }
 
   return createUserSession(user.id, '/dashboard');
 }
 
 export default function LoginPage() {
+  const { t } = useTranslation();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
   const isSubmitting = navigation.state === 'submitting';
@@ -56,12 +58,12 @@ export default function LoginPage() {
       <Center mih="100vh">
         <Paper shadow="md" p="xl" radius="md" withBorder w="100%">
           <Title order={2} ta="center" mb="lg">
-            تسجيل الدخول
+            {t('login.title')}
           </Title>
 
           {actionData?.error && (
             <Alert icon={<IconAlertCircle size={16} />} color="red" mb="md">
-              {actionData.error}
+              {t(actionData.error)}
             </Alert>
           )}
 
@@ -69,17 +71,17 @@ export default function LoginPage() {
             <Stack gap="md">
               <TextInput
                 name="username"
-                label="اسم المستخدم"
+                label={t('login.username')}
                 required
                 autoFocus
               />
               <PasswordInput
                 name="password"
-                label="كلمة المرور"
+                label={t('login.password')}
                 required
               />
               <Button type="submit" fullWidth mt="sm" loading={isSubmitting}>
-                دخول
+                {t('login.submit')}
               </Button>
             </Stack>
           </Form>

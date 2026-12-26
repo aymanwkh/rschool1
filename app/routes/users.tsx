@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import i18next from 'i18next';
 import {
   ActionIcon,
   Avatar,
@@ -40,15 +42,15 @@ type UserRole = 'system_admin' | 'manager' | 'editor' | 'viewer';
 type UserStatus = 'active' | 'suspended';
 
 const ROLE_LABELS: Record<UserRole, string> = {
-  system_admin: 'مدير النظام',
-  manager: 'مدير',
-  editor: 'محرر',
-  viewer: 'مشاهد',
+  system_admin: i18next.t('users.role.system_admin'),
+  manager: i18next.t('users.role.manager'),
+  editor: i18next.t('users.role.editor'),
+  viewer: i18next.t('users.role.viewer'),
 };
 
 const STATUS_LABELS: Record<UserStatus, string> = {
-  active: 'نشط',
-  suspended: 'موقوف',
+  active: i18next.t('users.status.active'),
+  suspended: i18next.t('users.status.suspended'),
 };
 
 interface User {
@@ -189,7 +191,7 @@ export async function action({ request }: ActionFunctionArgs) {
     const roleValue = String(formData.get('role') || '').trim();
 
     if (!name || !email || !isRole(roleValue)) {
-      return { error: 'بيانات غير صالحة.' };
+      return { error: 'users.errors.invalidForm' };
     }
 
     if (intent === 'create') {
@@ -209,7 +211,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
     const id = Number(formData.get('id'));
     if (!Number.isInteger(id) || id <= 0) {
-      return { error: 'معرّف المستخدم غير صالح.' };
+      return { error: 'users.errors.invalidId' };
     }
 
     await db
@@ -228,17 +230,18 @@ export async function action({ request }: ActionFunctionArgs) {
   if (intent === 'delete') {
     const id = Number(formData.get('id'));
     if (!Number.isInteger(id) || id <= 0) {
-      return { error: 'معرّف المستخدم غير صالح.' };
+      return { error: 'users.errors.invalidId' };
     }
 
     await db.deleteFrom('users').where('id', '=', id).execute();
     return { success: true as const, intent: 'delete' as const };
   }
 
-  return { error: 'إجراء غير معروف.' };
+  return { error: 'users.errors.unknownIntent' };
 }
 
 export default function UsersPage() {
+  const { t } = useTranslation();
   const loaderData = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
@@ -299,14 +302,17 @@ export default function UsersPage() {
   useEffect(() => {
     if (actionData && 'success' in actionData && actionData.success) {
       closeModal();
-      const message = actionData.intent === 'create' ? 'تم انشاء المستخدم' : 'تم تحديث المستخدم';
+      const message =
+        actionData.intent === 'create'
+          ? t('users.notify.create')
+          : t('users.notify.update');
       notify.success(message);
     }
   }, [actionData, closeModal]);
 
   useEffect(() => {
     if (actionData && 'error' in actionData && typeof actionData.error === 'string') {
-      notify.error(actionData.error);
+      notify.error(t(actionData.error));
     }
   }, [actionData]);
 
@@ -315,7 +321,7 @@ export default function UsersPage() {
     if (!data || !('success' in data) || !data.success) {
       return;
     }
-    notify.success('تم حذف المستخدم');
+    notify.success(t('users.notify.delete'));
   }, [deleteFetcher.data]);
 
   useEffect(() => {
@@ -358,7 +364,7 @@ export default function UsersPage() {
   }
 
   async function startDelete(user: User) {
-    if (await confirmAction('حذف مستخدم', 'هل انت متأكد؟')) {
+    if (await confirmAction(t('users.confirm.title'), t('users.confirm.message'))) {
       deleteFetcher.submit(
         { intent: 'delete', id: String(user.id) },
         { method: 'post' },
@@ -381,44 +387,44 @@ export default function UsersPage() {
     <Stack gap="lg" py="sm">
       <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
         <Box>
-          <Text size="sm" c="dimmed" mb={4}>إدارة النظام / المستخدمون</Text>
-          <Title order={2} fw={700}>إدارة المستخدمين</Title>
-          <Text c="dimmed" size="sm" mt={6}>إدارة حسابات المستخدمين وأدوارهم وحالة الوصول.</Text>
+          <Text size="sm" c="dimmed" mb={4}>{t('users.pageSubtitle')}</Text>
+          <Title order={2} fw={700}>{t('users.pageTitle')}</Title>
+          <Text c="dimmed" size="sm" mt={6}>{t('users.pageDescription')}</Text>
         </Box>
         <Button leftSection={<IconPlus size={17} />} onClick={startCreate}>
-          إضافة مستخدم
+          {t('users.addUser')}
         </Button>
       </Group>
 
       <SimpleGrid cols={{ base: 2, sm: 2, lg: 4 }} spacing="sm">
-        <SummaryItem label="إجمالي المستخدمين" value={stats.total} icon={<IconUsers size={19} />} color="teal" />
-        <SummaryItem label="حسابات نشطة" value={stats.active} icon={<IconUserCheck size={19} />} color="green" />
-        <SummaryItem label="حسابات موقوفة" value={stats.suspended} icon={<IconUserOff size={19} />} color="orange" />
-        <SummaryItem label="مديرون" value={stats.administrators} icon={<IconShieldCheck size={19} />} color="blue" />
+        <SummaryItem label={t('users.total')} value={stats.total} icon={<IconUsers size={19} />} color="teal" />
+        <SummaryItem label={t('users.active')} value={stats.active} icon={<IconUserCheck size={19} />} color="green" />
+        <SummaryItem label={t('users.suspended')} value={stats.suspended} icon={<IconUserOff size={19} />} color="orange" />
+        <SummaryItem label={t('users.administrators')} value={stats.administrators} icon={<IconShieldCheck size={19} />} color="blue" />
       </SimpleGrid>
 
       <Paper withBorder radius="sm" p={0}>
         <Group justify="space-between" p="md" gap="md" wrap="wrap">
           <Box>
-            <Text fw={600}>قائمة المستخدمين</Text>
-            <Text size="xs" c="dimmed" mt={3}>ابحث بالاسم أو البريد الإلكتروني</Text>
+            <Text fw={600}>{t('users.listTitle')}</Text>
+            <Text size="xs" c="dimmed" mt={3}>{t('users.searchHint')}</Text>
           </Box>
           <Form method="post" role="search" defaultShouldRevalidate={false}>
             <input type="hidden" name="intent" value="search" />
             <Group gap="xs" wrap="nowrap">
               <TextInput
                 key={query}
-                aria-label="البحث عن مستخدم"
-                placeholder="بحث عن مستخدم..."
+                aria-label={t('users.searchAria')}
+                placeholder={t('users.searchPlaceholder')}
                 name="q"
                 defaultValue={query}
                 leftSection={<IconSearch size={16} />}
                 w={{ base: '100%', sm: 300 }}
               />
-              <Button type="submit" variant="light">بحث</Button>
+              <Button type="submit" variant="light">{t('users.search')}</Button>
               {query && (
                 <Button type="submit" name="clear" value="1" variant="subtle" color="gray">
-                  مسح
+                  {t('users.clear')}
                 </Button>
               )}
             </Group>
@@ -429,10 +435,10 @@ export default function UsersPage() {
           <Table verticalSpacing="sm" horizontalSpacing="md" highlightOnHover miw={650}>
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>المستخدم</Table.Th>
-                <Table.Th>الدور</Table.Th>
-                <Table.Th>الحالة</Table.Th>
-                <Table.Th w={100}>الإجراءات</Table.Th>
+                <Table.Th>{t('users.columnUser')}</Table.Th>
+                <Table.Th>{t('users.columnRole')}</Table.Th>
+                <Table.Th>{t('users.columnStatus')}</Table.Th>
+                <Table.Th w={100}>{t('users.actionsColumn')}</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -457,16 +463,16 @@ export default function UsersPage() {
                   </Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
-                      <Tooltip label="تعديل المستخدم">
-                        <ActionIcon variant="subtle" color="blue" aria-label={`تعديل ${user.name}`} onClick={() => startEdit(user)}>
+                      <Tooltip label={t('users.edit')}>
+                        <ActionIcon variant="subtle" color="blue" aria-label={t('users.editAria', { name: user.name })} onClick={() => startEdit(user)}>
                           <IconEdit size={17} />
                         </ActionIcon>
                       </Tooltip>
-                      <Tooltip label="حذف المستخدم">
+                      <Tooltip label={t('users.delete')}>
                         <ActionIcon
                           variant="subtle"
                           color="red"
-                          aria-label={`حذف ${user.name}`}
+                          aria-label={t('users.deleteAria', { name: user.name })}
                           onClick={() => startDelete(user)}
                           loading={deleteFetcher.state !== 'idle' && deleteFetcher.formData?.get('id') === String(user.id)}
                         >
@@ -480,7 +486,7 @@ export default function UsersPage() {
               {users.length === 0 && (
                 <Table.Tr>
                   <Table.Td colSpan={4}>
-                    <Text ta="center" c="dimmed" py="xl">لا توجد نتائج مطابقة لبحثك.</Text>
+                    <Text ta="center" c="dimmed" py="xl">{t('users.empty')}</Text>
                   </Table.Td>
                 </Table.Tr>
               )}
@@ -490,7 +496,7 @@ export default function UsersPage() {
 
         <Group justify="space-between" px="md" py="sm" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
           <Text size="xs" c="dimmed">
-            عرض {users.length} من {totalFiltered} مستخدم
+            {t('users.viewingCount', { count: users.length, total: totalFiltered })}
           </Text>
           {hasMore && (
             <Button
@@ -499,7 +505,7 @@ export default function UsersPage() {
               onClick={handleLoadMore}
               loading={loadMoreFetcher.state !== 'idle'}
             >
-              تحميل المزيد
+              {t('users.loadMore')}
             </Button>
           )}
         </Group>
@@ -508,7 +514,7 @@ export default function UsersPage() {
       <Modal
         opened={modalOpened}
         onClose={handleClose}
-        title={modalMode === 'edit' ? 'تعديل بيانات المستخدم' : 'إضافة مستخدم جديد'}
+        title={modalMode === 'edit' ? t('users.modal.editTitle') : t('users.modal.createTitle')}
         centered
         size="md"
       >
@@ -516,10 +522,10 @@ export default function UsersPage() {
           <Stack gap="md">
             <input type="hidden" name="intent" value={modalMode === 'edit' ? 'update' : 'create'} />
             {modalMode === 'edit' && selectedUser && <input type="hidden" name="id" value={selectedUser.id} />}
-            <TextInput label="الاسم الكامل" name="name" placeholder="مثال: أحمد محمد" value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
-            <TextInput label="البريد الإلكتروني" name="email" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
+            <TextInput label={t('users.nameLabel')} name="name" placeholder={t('users.namePlaceholder')} value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
+            <TextInput label={t('users.emailLabel')} name="email" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
             <Select
-              label="الدور"
+              label={t('users.roleLabel')}
               name="role"
               data={ROLE_OPTIONS}
               value={role}
@@ -529,11 +535,11 @@ export default function UsersPage() {
                 }
               }}
               searchable
-              nothingFoundMessage="لا توجد أدوار مطابقة"
+              nothingFoundMessage={t('users.roleNothingFound')}
             />
             <Group justify="flex-start" mt="sm">
-              <Button type="submit" loading={isSaving}>{modalMode === 'edit' ? 'حفظ التعديلات' : 'إضافة المستخدم'}</Button>
-              <Button variant="default" onClick={handleClose} type="button">إلغاء</Button>
+              <Button type="submit" loading={isSaving}>{modalMode === 'edit' ? t('users.saveEdit') : t('users.add')}</Button>
+              <Button variant="default" onClick={handleClose} type="button">{t('users.cancel')}</Button>
             </Group>
           </Stack>
         </Form>

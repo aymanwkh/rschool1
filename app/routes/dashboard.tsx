@@ -26,6 +26,7 @@ import {
   IconLogout,
   IconSearch,
 } from '@tabler/icons-react';
+import { useTranslation } from 'react-i18next';
 import { logout, requireUserId } from '~/session.server';
 
 interface NavItem {
@@ -35,26 +36,27 @@ interface NavItem {
   children?: { label: string; to: string }[];
 }
 
+// Nav items are defined with i18next keys; labels are translated via t().
 const NAV_DATA: NavItem[] = [
   {
-    label: 'لوحة التحكم',
+    label: 'dashboard.home',
     to: '/dashboard',
     icon: <IconFolder size={18} />,
   },
   {
-    label: 'إدارة المستخدمين',
+    label: 'dashboard.users',
     icon: <IconFolder size={18} />,
     children: [
-      { label: 'قائمة المستخدمين', to: '/dashboard/users' },
-      { label: 'الأدوار والصلاحيات', to: '/dashboard/roles' },
+      { label: 'dashboard.users.list', to: '/dashboard/users' },
+      { label: 'dashboard.users.roles', to: '/dashboard/roles' },
     ],
   },
   {
-    label: 'التقارير',
+    label: 'dashboard.reports',
     icon: <IconFileText size={18} />,
     children: [
-      { label: 'التقارير الشهرية', to: '/dashboard/reports/monthly' },
-      { label: 'سجل النشاطات', to: '/dashboard/reports/audit' },
+      { label: 'dashboard.reports.monthly', to: '/dashboard/reports/monthly' },
+      { label: 'dashboard.reports.audit', to: '/dashboard/reports/audit' },
     ],
   },
 ];
@@ -77,16 +79,24 @@ export async function action({ request }: ActionFunctionArgs) {
 }
 
 export default function DashboardLayout() {
+  const { t } = useTranslation();
   const [navOpened, { toggle: toggleNav }] = useDisclosure();
   const [search, setSearch] = useState('');
   const location = useLocation();
 
+  // Translate nav item labels for display and search
+  const navDataWithLabels = NAV_DATA.map((item) => ({
+    ...item,
+    label: t(item.label),
+    children: item.children?.map((child) => ({ ...child, label: t(child.label) })),
+  }));
+
   // Filter 2-level navigation items by search term
   const filteredNav = useMemo(() => {
     const query = search.trim().toLowerCase();
-    if (!query) return NAV_DATA;
+    if (!query) return navDataWithLabels;
 
-    return NAV_DATA.map((item) => {
+    return navDataWithLabels.map((item) => {
       const parentMatches = item.label.toLowerCase().includes(query);
       const matchingChildren = item.children?.filter((child) =>
         child.label.toLowerCase().includes(query)
@@ -115,7 +125,7 @@ export default function DashboardLayout() {
         <Group h="100%" px="md" justify="space-between">
           <Group>
             <Burger opened={navOpened} onClick={toggleNav} hiddenFrom="sm" size="sm" />
-            <Title order={4}>اسم التطبيق</Title>
+            <Title order={4}>{t('dashboard.appName')}</Title>
           </Group>
 
           <Group gap="sm">
@@ -132,7 +142,7 @@ export default function DashboardLayout() {
                         أحمد محمد
                       </Text>
                       <Text size="xs" c="dimmed">
-                        متصل
+                        {t('dashboard.status.connected')}
                       </Text>
                     </Box>
                     <IconChevronDown size={14} />
@@ -151,14 +161,14 @@ export default function DashboardLayout() {
                     </Badge>
                   }
                 >
-                  الإشعارات
+                  {t('dashboard.notifications')}
                 </Menu.Item>
                 <Menu.Item
                   component={Link}
                   to="/dashboard/change-password"
                   leftSection={<IconKey size={16} />}
                 >
-                  تغيير كلمة المرور
+                  {t('dashboard.changePassword')}
                 </Menu.Item>
                 <Menu.Divider />
                 <Form method="post" action="/dashboard">
@@ -168,7 +178,7 @@ export default function DashboardLayout() {
                     color="red"
                     leftSection={<IconLogout size={16} />}
                   >
-                    تسجيل الخروج
+                    {t('dashboard.logout')}
                   </Menu.Item>
                 </Form>
               </Menu.Dropdown>
@@ -181,7 +191,7 @@ export default function DashboardLayout() {
       <AppShell.Navbar p="md">
         <AppShell.Section>
           <TextInput
-            placeholder="بحث في الصفحات..."
+            placeholder={t('dashboard.searchPlaceholder')}
             leftSection={<IconSearch size={16} />}
             value={search}
             onChange={(e) => setSearch(e.currentTarget.value)}
