@@ -277,7 +277,6 @@ export default function ClassesPage() {
               <TextInput
                 key={baseData.query}
                 name="q"
-                label={t('classes.searchLabel')}
                 placeholder={t('classes.searchPlaceholder')}
                 defaultValue={baseData.query}
                 leftSection={<IconSearch size={16} />}

@@ -26,10 +26,16 @@ export interface ClassTable {
   stage: ClassStage;
 }
 
+export interface DepartmentTable {
+  id: Generated<number>;
+  name: string;
+}
+
 export interface DatabaseSchema {
   users: UserTable;
   countries: CountryTable;
   classes: ClassTable;
+  departments: DepartmentTable;
 }
 
 const sqliteDb = new Database('app.db');
@@ -63,6 +69,13 @@ const CLASSES_TABLE_SQL = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     stage TEXT NOT NULL DEFAULT 'primary'
+  );
+`;
+
+const DEPARTMENTS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS departments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL
   );
 `;
 
@@ -173,6 +186,7 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
 sqliteDb.exec(USERS_TABLE_SQL);
 sqliteDb.exec(COUNTRIES_TABLE_SQL);
 sqliteDb.exec(CLASSES_TABLE_SQL);
+sqliteDb.exec(DEPARTMENTS_TABLE_SQL);
 
 // Add stage column to classes if missing (migration for existing databases)
 if (tableExists('classes') && !columnNames('classes').includes('stage')) {
