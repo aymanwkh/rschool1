@@ -28,14 +28,14 @@ interface StudyYear {
   id: number;
   year_no: number;
   name: string;
-  first_semster_date: string;
+  first_semester_date: string;
   second_semester_date: string;
 }
 
 interface StudyYearValues {
   year_no: number;
   name: string;
-  first_semster_date: string;
+  first_semester_date: string;
   second_semester_date: string;
 }
 
@@ -79,7 +79,7 @@ async function loadStudyYearsPage({
     ? Math.min(requestedPage, totalPages)
     : 1;
   const studyYears = await filtered
-    .select(['id', 'year_no', 'name', 'first_semster_date', 'second_semester_date'])
+    .select(['id', 'year_no', 'name', 'first_semester_date', 'second_semester_date'])
     .orderBy('year_no', 'desc')
     .limit(PAGE_SIZE)
     .offset((page - 1) * PAGE_SIZE)
@@ -93,7 +93,7 @@ type StudyYearsPageData = Awaited<ReturnType<typeof loadStudyYearsPage>>;
 function readStudyYearValues(formData: FormData) {
   const yearNoText = String(formData.get('year_no') || '').trim();
   const name = String(formData.get('name') || '').trim();
-  const firstSemesterDate = String(formData.get('first_semster_date') || '').trim();
+  const firstSemesterDate = String(formData.get('first_semester_date') || '').trim();
   const secondSemesterDate = String(formData.get('second_semester_date') || '').trim();
   const yearNo = Number(yearNoText);
 
@@ -110,7 +110,7 @@ function readStudyYearValues(formData: FormData) {
     values: {
       year_no: yearNo,
       name,
-      first_semster_date: firstSemesterDate,
+      first_semester_date: firstSemesterDate,
       second_semester_date: secondSemesterDate,
     } satisfies StudyYearValues,
   };
@@ -290,7 +290,7 @@ export default function StudyYearsPage() {
     setSelectedStudyYear(studyYear);
     setYearNo(String(studyYear.year_no));
     setName(studyYear.name);
-    setFirstSemesterDate(studyYear.first_semster_date);
+    setFirstSemesterDate(studyYear.first_semester_date);
     setSecondSemesterDate(studyYear.second_semester_date);
     openModal();
   }
@@ -378,7 +378,7 @@ export default function StudyYearsPage() {
                 <Table.Tr key={studyYear.id}>
                   <Table.Td>{studyYear.year_no}</Table.Td>
                   <Table.Td>{studyYear.name}</Table.Td>
-                  <Table.Td>{studyYear.first_semster_date}</Table.Td>
+                  <Table.Td>{studyYear.first_semester_date}</Table.Td>
                   <Table.Td>{studyYear.second_semester_date}</Table.Td>
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
@@ -478,7 +478,7 @@ export default function StudyYearsPage() {
             />
             <DateInput
               label={t('studyYears.firstSemesterDateLabel')}
-              name="first_semster_date"
+              name="first_semester_date"
               valueFormat="YYYY-MM-DD"
               value={firstSemesterDate}
               onChange={setFirstSemesterDate}

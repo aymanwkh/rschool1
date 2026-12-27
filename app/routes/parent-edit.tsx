@@ -1,30 +1,21 @@
-import { redirect, useActionData, useLoaderData } from 'react-router';
+import { Alert, Button, Group, Select, Stack, TextInput, Title } from '@mantine/core';
+import { DateInput } from '@mantine/dates';
+import { IconAlertCircle } from '@tabler/icons-react';
+import { Form, Link, redirect, useActionData, useLoaderData, useNavigation } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { ParentForm } from '~/components/ParentForm';
+import { db } from '~/db.server';
 import {
-  createParentWithStudents,
   loadParentFormOptions,
   readParentFormValues,
-  readStudentRegistrationInputs,
   saveParent,
   type ParentFormValues,
 } from '~/parents.server';
-import { db } from '~/db.server';
+import { getParentBirthDateLimits } from '~/parents.utils';
 import { requireUserId } from '~/session.server';
-import { getCurrentStudyYear } from '~/study-years.server';
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
   await requireUserId(request);
-  if (!params.parentId) {
-    const [countries, classes, currentStudyYear] = await Promise.all([
-      loadParentFormOptions(),
-      db.selectFrom('classes').select(['id', 'name', 'stage']).orderBy('name').execute(),
-      getCurrentStudyYear(),
-    ]);
-    return { mode: 'create' as const, countries, classes, currentStudyYear };
-  }
-
   const parentId = Number(params.parentId);
   if (!Number.isInteger(parentId) || parentId <= 0) {
     throw new Response('Not Found', { status: 404 });
@@ -56,29 +47,31 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       parent.mother_nationality === null ? '' : String(parent.mother_nationality),
     mother_birth_date: parent.mother_birth_date ?? '',
   };
-  return { mode: 'edit' as const, parentId, countries, initialValues };
+  return { parentId, countries, initialValues };
 }
+
+const EMPTY_PARENT: ParentFormValues = {
+  name: '',
+  nationality: '',
+  birth_date: '',
+  national_id: '',
+  mobile_no: '',
+  job: '',
+  address: '',
+  status: 'active',
+  mother_name: '',
+  mother_mobile_no: '',
+  mother_nationality: '',
+  mother_birth_date: '',
+};
 
 export async function action({ request, params }: ActionFunctionArgs) {
   await requireUserId(request);
-  const formData = await request.formData();
-  if (!params.parentId) {
-    const values = readParentFormValues(formData);
-    const studentsResult = readStudentRegistrationInputs(formData);
-    if ('error' in studentsResult) {
-      return studentsResult;
-    }
-    const result = await createParentWithStudents(values, studentsResult.students);
-    if ('error' in result) {
-      return result;
-    }
-    return redirect(`/dashboard/parents/${result.parentId}`);
-  }
-
   const parentId = Number(params.parentId);
   if (!Number.isInteger(parentId) || parentId <= 0) {
     return { error: 'parents.errors.invalidId' as const };
   }
+  const formData = await request.formData();
   const values = readParentFormValues(formData);
   const result = await saveParent(values, parentId);
   if ('error' in result) {
@@ -87,32 +80,124 @@ export async function action({ request, params }: ActionFunctionArgs) {
   return redirect(`/dashboard/parents/${result.parentId}`);
 }
 
-export default function ParentFormPage() {
+export default function EditParentPage() {
   const { t } = useTranslation();
-  const loaderData = useLoaderData<typeof loader>();
+  const navigation = useNavigation();
+  const { countries, initialValues } = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const error = actionData && 'error' in actionData ? actionData.error : undefined;
-
-  if (loaderData.mode === 'create') {
-    return (
-      <ParentForm
-        mode="create"
-        title={t('parents.createTitle')}
-        countries={loaderData.countries}
-        classes={loaderData.classes}
-        currentStudyYear={loaderData.currentStudyYear ?? null}
-        error={error}
-      />
-    );
-  }
+  const values =
+    (actionData && 'values' in actionData ? actionData.values : initialValues) ?? EMPTY_PARENT;
+  const birthDateLimits = getParentBirthDateLimits();
+  const countryOptions = countries.map((country) => ({
+    value: String(country.id),
+    label: country.name,
+  }));
+  const statusOptions = [
+    { value: 'active', label: t('parents.status.active') },
+    { value: 'suspended', label: t('parents.status.suspended') },
+  ];
 
   return (
-    <ParentForm
-      mode="edit"
-      title={t('parents.editTitle')}
-      countries={loaderData.countries}
-      error={error}
-      initialValues={actionData && 'values' in actionData ? actionData.values : loaderData.initialValues}
-    />
+    <Stack gap="lg" py="sm" maw={760}>
+      <Group justify="space-between" align="center">
+        <Title order={2}>{t('parents.editTitle')}</Title>
+        <Button component={Link} to="/dashboard/parents" variant="default">
+          {t('parents.cancel')}
+        </Button>
+      </Group>
+      {error && (
+        <Alert color="red" icon={<IconAlertCircle size={18} />}>
+          {t(error)}
+        </Alert>
+      )}
+      <Form method="post">
+        <Stack gap="md">
+          <TextInput label={t('parents.name')} name="name" defaultValue={values.name} required />
+          <Select
+            label={t('parents.nationality')}
+            placeholder={t('parents.nationalityPlaceholder')}
+            name="nationality"
+            data={countryOptions}
+            defaultValue={values.nationality || null}
+            required
+            searchable
+          />
+          <DateInput
+            label={t('parents.birthDate')}
+            name="birth_date"
+            clearable
+            valueFormat="YYYY-MM-DD"
+            defaultValue={values.birth_date}
+            minDate={birthDateLimits.minDate}
+            maxDate={birthDateLimits.maxDate}
+            required
+          />
+          <TextInput
+            label={t('parents.nationalId')}
+            name="national_id"
+            defaultValue={values.national_id}
+            required
+          />
+          <TextInput
+            label={t('parents.mobile')}
+            name="mobile_no"
+            type="tel"
+            defaultValue={values.mobile_no}
+            required
+          />
+          <TextInput label={t('parents.job')} name="job" defaultValue={values.job} required />
+          <TextInput
+            label={t('parents.address')}
+            name="address"
+            defaultValue={values.address}
+            required
+          />
+          <Title order={4}>{t('parents.motherDetails')}</Title>
+          <TextInput
+            label={t('parents.motherName')}
+            name="mother_name"
+            defaultValue={values.mother_name}
+          />
+          <TextInput
+            label={t('parents.motherMobile')}
+            name="mother_mobile_no"
+            type="tel"
+            defaultValue={values.mother_mobile_no}
+          />
+          <Select
+            label={t('parents.motherNationality')}
+            placeholder={t('parents.nationalityPlaceholder')}
+            name="mother_nationality"
+            data={countryOptions}
+            defaultValue={values.mother_nationality || null}
+            searchable
+            clearable
+          />
+          <DateInput
+            label={t('parents.motherBirthDate')}
+            name="mother_birth_date"
+            valueFormat="YYYY-MM-DD"
+            defaultValue={values.mother_birth_date || null}
+            clearable
+          />
+          <Select
+            label={t('parents.status')}
+            name="status"
+            data={statusOptions}
+            defaultValue={values.status}
+            required
+          />
+          <Group>
+            <Button type="submit" loading={navigation.state === 'submitting'}>
+              {t('parents.save')}
+            </Button>
+            <Button component={Link} to="/dashboard/parents" variant="default">
+              {t('parents.cancel')}
+            </Button>
+          </Group>
+        </Stack>
+      </Form>
+    </Stack>
   );
 }

@@ -1,4 +1,4 @@
-import { Badge, Button, DataList, Group, Paper, Stack, Title } from '@mantine/core';
+import { Badge, Button, DataList, Group, Paper, Stack, Table, Text, Title } from '@mantine/core';
 import { Link, useLoaderData } from 'react-router';
 import type { LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
@@ -37,13 +37,54 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!parent) {
     throw new Response('Not Found', { status: 404 });
   }
-  return { parent };
+
+  const studentRows = await db
+    .selectFrom('students as s')
+    .select(['s.id', 's.name'])
+    .where('s.parent_id', '=', parentId)
+    .orderBy('s.id', 'asc')
+    .execute();
+
+  const latestRegistrations = studentRows.length
+    ? await db
+        .selectFrom('registration as r')
+        .innerJoin('study_years as sy', 'sy.id', 'r.study_year')
+        .innerJoin('classes as c', 'c.id', 'r.class_id')
+        .select([
+          'r.student_id',
+          'sy.name as study_year_name',
+          'c.name as class_name',
+        ])
+        .where('r.student_id', 'in', studentRows.map((student) => student.id))
+        .orderBy('sy.year_no', 'desc')
+        .orderBy('r.id', 'desc')
+        .execute()
+    : [];
+
+  const latestByStudent = new Map<number, { study_year: string; class_name: string }>();
+  for (const registration of latestRegistrations) {
+    if (!latestByStudent.has(registration.student_id)) {
+      latestByStudent.set(registration.student_id, {
+        study_year: registration.study_year_name,
+        class_name: registration.class_name,
+      });
+    }
+  }
+
+  const students = studentRows.map((student) => ({
+    id: student.id,
+    name: student.name,
+    study_year: latestByStudent.get(student.id)?.study_year ?? '-',
+    class_name: latestByStudent.get(student.id)?.class_name ?? '-',
+  }));
+
+  return { parent, students };
 }
 
 export default function ParentPage() {
   const { t } = useTranslation();
-  const { parent } = useLoaderData<typeof loader>();
-  const fields = [
+  const { parent, students } = useLoaderData<typeof loader>();
+  const parentFields = [
     ['parents.name', parent.name],
     ['parents.nationality', parent.nationality],
     ['parents.birthDate', parent.birth_date],
@@ -51,6 +92,8 @@ export default function ParentPage() {
     ['parents.mobile', parent.mobile_no],
     ['parents.job', parent.job],
     ['parents.address', parent.address],
+  ];
+  const motherFields = [
     ['parents.motherName', parent.mother_name || '-'],
     ['parents.motherMobile', parent.mother_mobile_no || '-'],
     ['parents.motherNationality', parent.mother_nationality || '-'],
@@ -74,21 +117,70 @@ export default function ParentPage() {
           </Button>
         </Group>
       </Group>
+
       <Paper withBorder p="lg" radius="sm">
-        <DataList withDivider>
-          {fields.map(([label, value]) => (
-            <DataList.Item key={label}>
-              <DataList.ItemLabel>{t(label)}</DataList.ItemLabel>
-              <DataList.ItemValue>{value}</DataList.ItemValue>
+        <Stack gap="md">
+          <Title order={4}>{t('parents.steps.parent')}</Title>
+          <DataList withDivider>
+            {parentFields.map(([label, value]) => (
+              <DataList.Item key={label}>
+                <DataList.ItemLabel>{t(label)}</DataList.ItemLabel>
+                <DataList.ItemValue>{value}</DataList.ItemValue>
+              </DataList.Item>
+            ))}
+            <DataList.Item>
+              <DataList.ItemLabel>{t('parents.status')}</DataList.ItemLabel>
+              <DataList.ItemValue>
+                <Badge>{t(`parents.status.${parent.status}`)}</Badge>
+              </DataList.ItemValue>
             </DataList.Item>
-          ))}
-          <DataList.Item>
-            <DataList.ItemLabel>{t('parents.status')}</DataList.ItemLabel>
-            <DataList.ItemValue>
-              <Badge>{t(`parents.status.${parent.status}`)}</Badge>
-            </DataList.ItemValue>
-          </DataList.Item>
-        </DataList>
+          </DataList>
+        </Stack>
+      </Paper>
+
+      <Paper withBorder p="lg" radius="sm">
+        <Stack gap="md">
+          <Title order={4}>{t('parents.motherDetails')}</Title>
+          <DataList withDivider>
+            {motherFields.map(([label, value]) => (
+              <DataList.Item key={label}>
+                <DataList.ItemLabel>{t(label)}</DataList.ItemLabel>
+                <DataList.ItemValue>{value}</DataList.ItemValue>
+              </DataList.Item>
+            ))}
+          </DataList>
+        </Stack>
+      </Paper>
+
+      <Paper withBorder p="lg" radius="sm">
+        <Stack gap="md">
+          <Title order={4}>{t('parents.studentsTitle')}</Title>
+          <Table verticalSpacing="sm" horizontalSpacing="md" withTableBorder>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>{t('students.name')}</Table.Th>
+                <Table.Th>{t('parents.lastStudyYear')}</Table.Th>
+                <Table.Th>{t('students.class')}</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {students.map((student) => (
+                <Table.Tr key={student.id}>
+                  <Table.Td>{student.name}</Table.Td>
+                  <Table.Td>{student.study_year}</Table.Td>
+                  <Table.Td>{student.class_name}</Table.Td>
+                </Table.Tr>
+              ))}
+              {students.length === 0 && (
+                <Table.Tr>
+                  <Table.Td colSpan={3}>
+                    <Text ta="center" c="dimmed" py="xl">{t('parents.noStudents')}</Text>
+                  </Table.Td>
+                </Table.Tr>
+              )}
+            </Table.Tbody>
+          </Table>
+        </Stack>
       </Paper>
     </Stack>
   );

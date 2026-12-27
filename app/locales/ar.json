@@ -189,6 +189,7 @@
   "parents.previous": "السابق",
   "parents.currentStudyYear": "سيتم تسجيل الطلاب في السنة الدراسية: {{name}}",
   "parents.studentsTitle": "الطلاب",
+  "parents.lastStudyYear": "آخر سنة دراسية",
   "parents.addStudent": "إضافة طالب",
   "parents.removeStudent": "حذف الطالب",
   "parents.studentNumber": "الطالب {{number}}",

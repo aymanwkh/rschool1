@@ -5,8 +5,8 @@ export async function getCurrentStudyYear(now = new Date()) {
   const activeYear = await db
     .selectFrom('study_years')
     .select(['id', 'year_no', 'name'])
-    .where('first_semster_date', '<=', today)
-    .orderBy('first_semster_date', 'desc')
+    .where('first_semester_date', '<=', today)
+    .orderBy('first_semester_date', 'desc')
     .orderBy('year_no', 'desc')
     .executeTakeFirst();
 
@@ -17,8 +17,8 @@ export async function getCurrentStudyYear(now = new Date()) {
   return db
     .selectFrom('study_years')
     .select(['id', 'year_no', 'name'])
-    .where('first_semster_date', '>', today)
-    .orderBy('first_semster_date', 'asc')
+    .where('first_semester_date', '>', today)
+    .orderBy('first_semester_date', 'asc')
     .orderBy('year_no', 'asc')
     .executeTakeFirst();
 }

@@ -63,7 +63,7 @@ export interface StudyYearTable {
   id: Generated<number>;
   year_no: number;
   name: string;
-  first_semster_date: string;
+  first_semester_date: string;
   second_semester_date: string;
 }
 
@@ -166,7 +166,7 @@ const STUDY_YEARS_TABLE_SQL = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     year_no INTEGER NOT NULL UNIQUE CHECK (year_no > 0),
     name TEXT NOT NULL,
-    first_semster_date TEXT NOT NULL,
+    first_semester_date TEXT NOT NULL,
     second_semester_date TEXT NOT NULL
   );
 `;
@@ -310,6 +310,12 @@ if (!parentColumns.has('mother_birth_date')) {
 sqliteDb.exec(STUDENTS_TABLE_SQL);
 sqliteDb.exec(STUDY_YEARS_TABLE_SQL);
 sqliteDb.exec(REGISTRATION_TABLE_SQL);
+
+// Rename legacy misspelled column in existing databases
+const studyYearColumns = new Set(columnNames('study_years'));
+if (studyYearColumns.has('first_semster_date') && !studyYearColumns.has('first_semester_date')) {
+  sqliteDb.exec('ALTER TABLE study_years RENAME COLUMN first_semster_date TO first_semester_date');
+}
 
 // Add stage column to classes if missing (migration for existing databases)
 if (tableExists('classes') && !columnNames('classes').includes('stage')) {
