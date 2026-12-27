@@ -8,5 +8,10 @@ export default [
     route('users', 'routes/users.tsx', { id: 'dashboard-users-route' }),
     route('countries', 'routes/countries.tsx', { id: 'dashboard-countries-route' }),
     route('classes', 'routes/classes.tsx', { id: 'dashboard-classes-route' }),
+    route('parents', 'routes/parents.tsx', { id: 'dashboard-parents-route' }),
+    route('parents/new', 'routes/parent-edit.tsx', { id: 'dashboard-parent-new-route' }),
+    route('parents/:parentId/edit', 'routes/parent-edit.tsx', { id: 'dashboard-parent-edit-route' }),
+    route('parents/:parentId', 'routes/parent.tsx', { id: 'dashboard-parent-route' }),
+    route('study-years', 'routes/study-years.tsx', { id: 'dashboard-study-years-route' }),
   ]),
 ] satisfies RouteConfig;

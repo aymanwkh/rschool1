@@ -31,14 +31,63 @@ export interface DepartmentTable {
   name: string;
 }
 
+export interface ParentTable {
+  id: Generated<number>;
+  name: string;
+  nationality: number;
+  birth_date: string;
+  national_id: string;
+  mobile_no: string;
+  job: string;
+  address: string;
+  status: string;
+  mother_name: string | null;
+  mother_mobile_no: string | null;
+  mother_nationality: number | null;
+  mother_birth_date: string | null;
+}
+
+export type StudentRelationshipType = 'son' | 'grand son' | 'brother' | 'aunt';
+
+export interface StudentTable {
+  id: Generated<number>;
+  name: string;
+  gender: string;
+  parent_id: number;
+  birth_date: string;
+  notes: string | null;
+  relationship_type: StudentRelationshipType;
+}
+
+export interface StudyYearTable {
+  id: Generated<number>;
+  year_no: number;
+  name: string;
+  first_semster_date: string;
+  second_semester_date: string;
+}
+
+export interface RegistrationTable {
+  id: Generated<number>;
+  student_id: number;
+  study_year: number;
+  class_id: number;
+  entry_date: Generated<string>;
+}
+
 export interface DatabaseSchema {
   users: UserTable;
   countries: CountryTable;
   classes: ClassTable;
   departments: DepartmentTable;
+  parents: ParentTable;
+  students: StudentTable;
+  study_years: StudyYearTable;
+  registration: RegistrationTable;
 }
 
 const sqliteDb = new Database('app.db');
+sqliteDb.pragma('foreign_keys = ON');
 
 export const db = new Kysely<DatabaseSchema>({
   dialect: new SqliteDialect({ database: sqliteDb }),
@@ -76,6 +125,62 @@ const DEPARTMENTS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS departments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL
+  );
+`;
+
+const PARENTS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS parents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    nationality INTEGER NOT NULL,
+    birth_date TEXT NOT NULL,
+    national_id TEXT NOT NULL UNIQUE,
+    mobile_no TEXT NOT NULL,
+    job TEXT NOT NULL,
+    address TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    mother_name TEXT,
+    mother_mobile_no TEXT,
+    mother_nationality INTEGER REFERENCES countries(id),
+    mother_birth_date TEXT,
+    FOREIGN KEY (nationality) REFERENCES countries(id)
+  );
+`;
+
+const STUDENTS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS students (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    gender TEXT NOT NULL,
+    parent_id INTEGER NOT NULL,
+    birth_date TEXT NOT NULL,
+    notes TEXT,
+    relationship_type TEXT NOT NULL
+      CHECK (relationship_type IN ('son', 'grand son', 'brother', 'aunt')),
+    FOREIGN KEY (parent_id) REFERENCES parents(id)
+  );
+`;
+
+const STUDY_YEARS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS study_years (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    year_no INTEGER NOT NULL UNIQUE CHECK (year_no > 0),
+    name TEXT NOT NULL,
+    first_semster_date TEXT NOT NULL,
+    second_semester_date TEXT NOT NULL
+  );
+`;
+
+const REGISTRATION_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS registration (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    study_year INTEGER NOT NULL,
+    class_id INTEGER NOT NULL,
+    entry_date TEXT NOT NULL DEFAULT CURRENT_DATE,
+    FOREIGN KEY (student_id) REFERENCES students(id),
+    FOREIGN KEY (study_year) REFERENCES study_years(id),
+    FOREIGN KEY (class_id) REFERENCES classes(id)
   );
 `;
 
@@ -187,6 +292,24 @@ sqliteDb.exec(USERS_TABLE_SQL);
 sqliteDb.exec(COUNTRIES_TABLE_SQL);
 sqliteDb.exec(CLASSES_TABLE_SQL);
 sqliteDb.exec(DEPARTMENTS_TABLE_SQL);
+sqliteDb.exec(PARENTS_TABLE_SQL);
+
+const parentColumns = new Set(columnNames('parents'));
+if (!parentColumns.has('mother_name')) {
+  sqliteDb.exec('ALTER TABLE parents ADD COLUMN mother_name TEXT');
+}
+if (!parentColumns.has('mother_mobile_no')) {
+  sqliteDb.exec('ALTER TABLE parents ADD COLUMN mother_mobile_no TEXT');
+}
+if (!parentColumns.has('mother_nationality')) {
+  sqliteDb.exec('ALTER TABLE parents ADD COLUMN mother_nationality INTEGER REFERENCES countries(id)');
+}
+if (!parentColumns.has('mother_birth_date')) {
+  sqliteDb.exec('ALTER TABLE parents ADD COLUMN mother_birth_date TEXT');
+}
+sqliteDb.exec(STUDENTS_TABLE_SQL);
+sqliteDb.exec(STUDY_YEARS_TABLE_SQL);
+sqliteDb.exec(REGISTRATION_TABLE_SQL);
 
 // Add stage column to classes if missing (migration for existing databases)
 if (tableExists('classes') && !columnNames('classes').includes('stage')) {
