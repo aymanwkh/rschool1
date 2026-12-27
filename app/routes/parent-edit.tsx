@@ -35,11 +35,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   const initialValues: ParentFormValues = {
     name: parent.name,
     nationality: String(parent.nationality),
-    birth_date: parent.birth_date,
+    birth_date: parent.birth_date ?? '',
     national_id: parent.national_id,
     mobile_no: parent.mobile_no,
-    job: parent.job,
-    address: parent.address,
+    email: parent.email ?? '',
+    job: parent.job ?? '',
+    address: parent.address ?? '',
     status: parent.status,
     mother_name: parent.mother_name ?? '',
     mother_mobile_no: parent.mother_mobile_no ?? '',
@@ -56,6 +57,7 @@ const EMPTY_PARENT: ParentFormValues = {
   birth_date: '',
   national_id: '',
   mobile_no: '',
+  email: '',
   job: '',
   address: '',
   status: 'active',
@@ -128,10 +130,9 @@ export default function EditParentPage() {
             name="birth_date"
             clearable
             valueFormat="YYYY-MM-DD"
-            defaultValue={values.birth_date}
+            defaultValue={values.birth_date || null}
             minDate={birthDateLimits.minDate}
             maxDate={birthDateLimits.maxDate}
-            required
           />
           <TextInput
             label={t('parents.nationalId')}
@@ -146,12 +147,17 @@ export default function EditParentPage() {
             defaultValue={values.mobile_no}
             required
           />
-          <TextInput label={t('parents.job')} name="job" defaultValue={values.job} required />
+          <TextInput
+            label={t('parents.email')}
+            name="email"
+            type="email"
+            defaultValue={values.email}
+          />
+          <TextInput label={t('parents.job')} name="job" defaultValue={values.job} />
           <TextInput
             label={t('parents.address')}
             name="address"
             defaultValue={values.address}
-            required
           />
           <Title order={4}>{t('parents.motherDetails')}</Title>
           <TextInput

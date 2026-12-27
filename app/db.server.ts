@@ -35,12 +35,13 @@ export interface ParentTable {
   id: Generated<number>;
   name: string;
   nationality: number;
-  birth_date: string;
+  birth_date: string | null;
   national_id: string;
   mobile_no: string;
-  job: string;
-  address: string;
-  status: string;
+  email: string | null;
+  job: string | null;
+  address: string | null;
+  status: Generated<string>;
   mother_name: string | null;
   mother_mobile_no: string | null;
   mother_nationality: number | null;
@@ -133,11 +134,12 @@ const PARENTS_TABLE_SQL = `
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     nationality INTEGER NOT NULL,
-    birth_date TEXT NOT NULL,
+    birth_date TEXT,
     national_id TEXT NOT NULL UNIQUE,
     mobile_no TEXT NOT NULL,
-    job TEXT NOT NULL,
-    address TEXT NOT NULL,
+    email TEXT,
+    job TEXT,
+    address TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     mother_name TEXT,
     mother_mobile_no TEXT,
@@ -307,6 +309,53 @@ if (!parentColumns.has('mother_nationality')) {
 if (!parentColumns.has('mother_birth_date')) {
   sqliteDb.exec('ALTER TABLE parents ADD COLUMN mother_birth_date TEXT');
 }
+
+// Make birth_date, job, and address optional in existing databases by rebuilding the table
+const parentsTableSql = (
+  sqliteDb
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'parents'")
+    .get() as { sql: string } | undefined
+)?.sql;
+if (
+  parentsTableSql &&
+  /\b(birth_date|job|address) TEXT NOT NULL\b/.test(parentsTableSql)
+) {
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE parents_optional (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        nationality INTEGER NOT NULL,
+        birth_date TEXT,
+        national_id TEXT NOT NULL UNIQUE,
+        mobile_no TEXT NOT NULL,
+        job TEXT,
+        address TEXT,
+        status TEXT NOT NULL DEFAULT 'active',
+        mother_name TEXT,
+        mother_mobile_no TEXT,
+        mother_nationality INTEGER REFERENCES countries(id),
+        mother_birth_date TEXT,
+        FOREIGN KEY (nationality) REFERENCES countries(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO parents_optional
+      SELECT id, name, nationality, birth_date, national_id, mobile_no, job, address,
+             status, mother_name, mother_mobile_no, mother_nationality, mother_birth_date
+      FROM parents;
+    `);
+    sqliteDb.exec('DROP TABLE parents;');
+    sqliteDb.exec('ALTER TABLE parents_optional RENAME TO parents;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
+
+if (!columnNames('parents').includes('email')) {
+  sqliteDb.exec('ALTER TABLE parents ADD COLUMN email TEXT');
+}
+
 sqliteDb.exec(STUDENTS_TABLE_SQL);
 sqliteDb.exec(STUDY_YEARS_TABLE_SQL);
 sqliteDb.exec(REGISTRATION_TABLE_SQL);

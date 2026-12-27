@@ -23,6 +23,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       'p.birth_date',
       'p.national_id',
       'p.mobile_no',
+      'p.email',
       'p.job',
       'p.address',
       'p.status',
@@ -87,11 +88,12 @@ export default function ParentPage() {
   const parentFields = [
     ['parents.name', parent.name],
     ['parents.nationality', parent.nationality],
-    ['parents.birthDate', parent.birth_date],
+    ['parents.birthDate', parent.birth_date || '-'],
     ['parents.nationalId', parent.national_id],
     ['parents.mobile', parent.mobile_no],
-    ['parents.job', parent.job],
-    ['parents.address', parent.address],
+    ['parents.email', parent.email || '-'],
+    ['parents.job', parent.job || '-'],
+    ['parents.address', parent.address || '-'],
   ];
   const motherFields = [
     ['parents.motherName', parent.mother_name || '-'],

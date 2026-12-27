@@ -156,6 +156,7 @@
   "parents.birthDate": "تاريخ الميلاد",
   "parents.nationalId": "رقم الهوية الوطنية",
   "parents.mobile": "رقم الهاتف",
+  "parents.email": "البريد الإلكتروني",
   "parents.job": "المهنة",
   "parents.address": "العنوان",
   "parents.status": "الحالة",

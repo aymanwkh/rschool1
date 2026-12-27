@@ -8,6 +8,7 @@ export interface ParentFormValues {
   birth_date: string;
   national_id: string;
   mobile_no: string;
+  email: string;
   job: string;
   address: string;
   status: string;
@@ -28,12 +29,12 @@ export interface StudentRegistrationInput {
 interface ParentRecord {
   name: string;
   nationality: number;
-  birth_date: string;
+  birth_date: string | null;
   national_id: string;
   mobile_no: string;
-  job: string;
-  address: string;
-  status: string;
+  email: string | null;
+  job: string | null;
+  address: string | null;
   mother_name: string | null;
   mother_mobile_no: string | null;
   mother_nationality: number | null;
@@ -49,7 +50,7 @@ type ParentValidationError =
   | 'parents.errors.duplicateNationalId';
 
 type ParentValidationResult =
-  | { parent: ParentRecord }
+  | { parent: ParentRecord; status: string }
   | { error: ParentValidationError; values: ParentFormValues };
 
 async function validateParentValues(
@@ -59,17 +60,13 @@ async function validateParentValues(
   if (
     !values.name ||
     !values.nationality ||
-    !values.birth_date ||
     !values.national_id ||
-    !values.mobile_no ||
-    !values.job ||
-    !values.address ||
-    !values.status
+    !values.mobile_no
   ) {
     return { error: 'parents.errors.required' as const, values };
   }
 
-  if (!isParentBirthDateInAgeRange(values.birth_date)) {
+  if (values.birth_date && !isParentBirthDateInAgeRange(values.birth_date)) {
     return { error: 'parents.errors.age' as const, values };
   }
 
@@ -78,7 +75,8 @@ async function validateParentValues(
     return { error: 'parents.errors.invalidNationality' as const, values };
   }
 
-  if (values.status !== 'active' && values.status !== 'suspended') {
+  const status = values.status || 'active';
+  if (status !== 'active' && status !== 'suspended') {
     return { error: 'parents.errors.invalidStatus' as const, values };
   }
 
@@ -121,18 +119,18 @@ async function validateParentValues(
   const parent: ParentRecord = {
     name: values.name,
     nationality,
-    birth_date: values.birth_date,
+    birth_date: values.birth_date || null,
     national_id: values.national_id,
     mobile_no: values.mobile_no,
-    job: values.job,
-    address: values.address,
-    status: values.status,
+    email: values.email || null,
+    job: values.job || null,
+    address: values.address || null,
     mother_name: values.mother_name || null,
     mother_mobile_no: values.mother_mobile_no || null,
     mother_nationality: motherNationality,
     mother_birth_date: values.mother_birth_date || null,
   };
-  return { parent };
+  return { parent, status };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -275,6 +273,7 @@ export function readParentFormValues(formData: FormData): ParentFormValues {
     birth_date: String(formData.get('birth_date') || '').trim(),
     national_id: String(formData.get('national_id') || '').trim(),
     mobile_no: String(formData.get('mobile_no') || '').trim(),
+    email: String(formData.get('email') || '').trim(),
     job: String(formData.get('job') || '').trim(),
     address: String(formData.get('address') || '').trim(),
     status: String(formData.get('status') || '').trim(),
@@ -309,7 +308,7 @@ export async function saveParent(values: ParentFormValues, parentId?: number) {
 
   const result = await db
     .updateTable('parents')
-    .set(validation.parent)
+    .set({ ...validation.parent, status: validation.status })
     .where('id', '=', parentId)
     .executeTakeFirst();
   if (result.numUpdatedRows === 0n) {

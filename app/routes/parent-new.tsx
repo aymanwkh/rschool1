@@ -57,15 +57,17 @@ const EMPTY_STUDENT: StudentInput = {
   class_id: null,
 };
 
-const EMPTY_PARENT: ParentFormValues = {
+type ParentCreateValues = Omit<ParentFormValues, 'status'>;
+
+const EMPTY_PARENT: ParentCreateValues = {
   name: '',
   nationality: '',
   birth_date: '',
   national_id: '',
   mobile_no: '',
+  email: '',
   job: '',
   address: '',
-  status: 'active',
   mother_name: '',
   mother_mobile_no: '',
   mother_nationality: '',
@@ -112,7 +114,7 @@ export default function NewParentPage() {
   const error = actionData && 'error' in actionData ? actionData.error : undefined;
   const birthDateLimits = getParentBirthDateLimits();
   const [activeStep, setActiveStep] = useState(0);
-  const [parent, setParent] = useState(EMPTY_PARENT);
+  const [parent, setParent] = useState<ParentCreateValues>(EMPTY_PARENT);
   const [currentStudent, setCurrentStudent] = useState<StudentInput>(EMPTY_STUDENT);
   const [students, setStudents] = useState<StudentDraft[]>([]);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -130,12 +132,7 @@ export default function NewParentPage() {
     value,
     label: t(`parents.relationship.${value}`),
   }));
-  const statusOptions = [
-    { value: 'active', label: t('parents.status.active') },
-    { value: 'suspended', label: t('parents.status.suspended') },
-  ];
-
-  function updateParent<K extends keyof ParentFormValues>(field: K, value: ParentFormValues[K]) {
+  function updateParent<K extends keyof ParentCreateValues>(field: K, value: ParentCreateValues[K]) {
     setParent((previous) => ({ ...previous, [field]: value }));
     setStepError(null);
   }
@@ -144,18 +141,14 @@ export default function NewParentPage() {
     const requiredValues = [
       parent.name,
       parent.nationality,
-      parent.birth_date,
       parent.national_id,
       parent.mobile_no,
-      parent.job,
-      parent.address,
-      parent.status,
     ];
     if (requiredValues.some((value) => !value.trim())) {
       setStepError('parents.errors.required');
       return;
     }
-    if (!isParentBirthDateInAgeRange(parent.birth_date)) {
+    if (parent.birth_date && !isParentBirthDateInAgeRange(parent.birth_date)) {
       setStepError('parents.errors.age');
       return;
     }
@@ -258,6 +251,7 @@ export default function NewParentPage() {
                 label={t('parents.name')}
                 value={parent.name}
                 onChange={(event) => updateParent('name', event.currentTarget.value)}
+                required
               />
               <Select
                 label={t('parents.nationality')}
@@ -266,6 +260,7 @@ export default function NewParentPage() {
                 value={parent.nationality || null}
                 onChange={(value) => updateParent('nationality', value ?? '')}
                 searchable
+                required
               />
               <DateInput
                 label={t('parents.birthDate')}
@@ -280,12 +275,20 @@ export default function NewParentPage() {
                 label={t('parents.nationalId')}
                 value={parent.national_id}
                 onChange={(event) => updateParent('national_id', event.currentTarget.value)}
+                required
               />
               <TextInput
                 label={t('parents.mobile')}
                 type="tel"
                 value={parent.mobile_no}
                 onChange={(event) => updateParent('mobile_no', event.currentTarget.value)}
+                required
+              />
+              <TextInput
+                label={t('parents.email')}
+                type="email"
+                value={parent.email}
+                onChange={(event) => updateParent('email', event.currentTarget.value)}
               />
               <TextInput
                 label={t('parents.job')}
@@ -296,12 +299,6 @@ export default function NewParentPage() {
                 label={t('parents.address')}
                 value={parent.address}
                 onChange={(event) => updateParent('address', event.currentTarget.value)}
-              />
-              <Select
-                label={t('parents.status')}
-                data={statusOptions}
-                value={parent.status}
-                onChange={(value) => updateParent('status', value ?? '')}
               />
               <Group justify="flex-end">
                 <Button type="button" onClick={continueFromParentStep}>
