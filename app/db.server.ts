@@ -71,6 +71,17 @@ export interface StudyYearTable {
   setting_id: number;
 }
 
+export interface SubjectTable {
+  id: Generated<number>;
+  name: string;
+  setting_id: number;
+}
+
+export interface SubjectClassTable {
+  subject_id: number;
+  class_id: number;
+}
+
 export interface RegistrationTable {
   id: Generated<number>;
   student_id: number;
@@ -92,6 +103,8 @@ export interface DatabaseSchema {
   parents: ParentTable;
   students: StudentTable;
   study_years: StudyYearTable;
+  subjects: SubjectTable;
+  subject_classes: SubjectClassTable;
   registration: RegistrationTable;
   settings: SettingsTable;
 }
@@ -129,7 +142,8 @@ const CLASSES_TABLE_SQL = `
     name TEXT NOT NULL,
     code INTEGER NOT NULL,
     stage TEXT NOT NULL DEFAULT 'primary',
-    setting_id INTEGER NOT NULL REFERENCES settings(id)
+    setting_id INTEGER NOT NULL REFERENCES settings(id),
+    UNIQUE (setting_id, code)
   );
 `;
 
@@ -181,7 +195,24 @@ const STUDY_YEARS_TABLE_SQL = `
     name TEXT NOT NULL,
     first_semester_date TEXT NOT NULL,
     second_semester_date TEXT NOT NULL,
+    setting_id INTEGER NOT NULL REFERENCES settings(id),
+    UNIQUE (setting_id, year_no)
+  );
+`;
+
+const SUBJECTS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS subjects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
     setting_id INTEGER NOT NULL REFERENCES settings(id)
+  );
+`;
+
+const SUBJECT_CLASSES_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS subject_classes (
+    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    PRIMARY KEY (subject_id, class_id)
   );
 `;
 
@@ -453,6 +484,18 @@ if (studyYearsTableSqlNow && /UNIQUE CHECK \(year_no > 0\)/.test(studyYearsTable
   sqliteDb.pragma('foreign_keys = ON');
 }
 
+const studyYearsTableSql = (
+  sqliteDb
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'study_years'")
+    .get() as { sql: string } | undefined
+)?.sql;
+if (!studyYearsTableSql || !/UNIQUE\s*\(\s*setting_id\s*,\s*year_no\s*\)/i.test(studyYearsTableSql)) {
+  sqliteDb.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS study_years_setting_id_year_no_unique
+    ON study_years (setting_id, year_no)
+  `);
+}
+
 // Add required code column to existing classes tables
 if (!columnNames('classes').includes('code')) {
   sqliteDb.pragma('foreign_keys = OFF');
@@ -513,6 +556,20 @@ if (!columnNames('classes').includes('setting_id')) {
   sqliteDb.pragma('foreign_keys = ON');
 }
 
+const classesTableSql = (
+  sqliteDb
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'classes'")
+    .get() as { sql: string } | undefined
+)?.sql;
+if (!classesTableSql || !/UNIQUE\s*\(\s*setting_id\s*,\s*code\s*\)/i.test(classesTableSql)) {
+  sqliteDb.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS classes_setting_id_code_unique
+    ON classes (setting_id, code)
+  `);
+}
+
+sqliteDb.exec(SUBJECTS_TABLE_SQL);
+sqliteDb.exec(SUBJECT_CLASSES_TABLE_SQL);
 
 // Seed default countries if the table is empty
 const existingCountryCount = sqliteDb
