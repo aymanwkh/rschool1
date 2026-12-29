@@ -28,6 +28,7 @@ import {
   IconUsers,
   IconSearch,
   IconCalendar,
+  IconSettings,
 } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { logout, requireUserId } from '~/session.server';
@@ -68,19 +69,14 @@ const NAV_DATA: NavItem[] = [
     icon: <IconGlobe size={18} />,
   },
   {
-    label: 'dashboard.classes',
-    to: '/dashboard/classes',
-    icon: <IconFolder size={18} />,
-  },
-  {
     label: 'dashboard.parents',
     to: '/dashboard/parents',
     icon: <IconUsers size={18} />,
   },
   {
-    label: 'dashboard.studyYears',
-    to: '/dashboard/study-years',
-    icon: <IconCalendar size={18} />,
+    label: 'dashboard.settings',
+    to: '/dashboard/settings',
+    icon: <IconSettings size={18} />,
   },
 ];
 

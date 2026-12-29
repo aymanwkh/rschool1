@@ -23,7 +23,9 @@ export type ClassStage = 'primary' | 'secondary';
 export interface ClassTable {
   id: Generated<number>;
   name: string;
+  code: number;
   stage: ClassStage;
+  setting_id: number;
 }
 
 export interface DepartmentTable {
@@ -66,6 +68,7 @@ export interface StudyYearTable {
   name: string;
   first_semester_date: string;
   second_semester_date: string;
+  setting_id: number;
 }
 
 export interface RegistrationTable {
@@ -74,6 +77,11 @@ export interface RegistrationTable {
   study_year: number;
   class_id: number;
   entry_date: Generated<string>;
+}
+
+export interface SettingsTable {
+  id: Generated<number>;
+  name: string;
 }
 
 export interface DatabaseSchema {
@@ -85,6 +93,7 @@ export interface DatabaseSchema {
   students: StudentTable;
   study_years: StudyYearTable;
   registration: RegistrationTable;
+  settings: SettingsTable;
 }
 
 const sqliteDb = new Database('app.db');
@@ -118,7 +127,9 @@ const CLASSES_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS classes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    stage TEXT NOT NULL DEFAULT 'primary'
+    code INTEGER NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'primary',
+    setting_id INTEGER NOT NULL REFERENCES settings(id)
   );
 `;
 
@@ -166,10 +177,11 @@ const STUDENTS_TABLE_SQL = `
 const STUDY_YEARS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS study_years (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    year_no INTEGER NOT NULL UNIQUE CHECK (year_no > 0),
+    year_no INTEGER NOT NULL,
     name TEXT NOT NULL,
     first_semester_date TEXT NOT NULL,
-    second_semester_date TEXT NOT NULL
+    second_semester_date TEXT NOT NULL,
+    setting_id INTEGER NOT NULL REFERENCES settings(id)
   );
 `;
 
@@ -183,6 +195,13 @@ const REGISTRATION_TABLE_SQL = `
     FOREIGN KEY (student_id) REFERENCES students(id),
     FOREIGN KEY (study_year) REFERENCES study_years(id),
     FOREIGN KEY (class_id) REFERENCES classes(id)
+  );
+`;
+
+const SETTINGS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS settings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL
   );
 `;
 
@@ -292,9 +311,18 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
 
 sqliteDb.exec(USERS_TABLE_SQL);
 sqliteDb.exec(COUNTRIES_TABLE_SQL);
+sqliteDb.exec(SETTINGS_TABLE_SQL);
 sqliteDb.exec(CLASSES_TABLE_SQL);
 sqliteDb.exec(DEPARTMENTS_TABLE_SQL);
 sqliteDb.exec(PARENTS_TABLE_SQL);
+
+// Seed a default setting so classes and study years always have a setting to reference
+const settingCount = sqliteDb
+  .prepare('SELECT COUNT(*) as count FROM settings')
+  .get() as { count: number };
+if (settingCount.count === 0) {
+  sqliteDb.prepare('INSERT INTO settings (name) VALUES (?)').run('الإعداد الافتراضي');
+}
 
 const parentColumns = new Set(columnNames('parents'));
 if (!parentColumns.has('mother_name')) {
@@ -366,9 +394,123 @@ if (studyYearColumns.has('first_semster_date') && !studyYearColumns.has('first_s
   sqliteDb.exec('ALTER TABLE study_years RENAME COLUMN first_semster_date TO first_semester_date');
 }
 
+// Add required setting_id referencing settings(id) to existing databases
+if (!columnNames('study_years').includes('setting_id')) {
+  const defaultSetting = sqliteDb
+    .prepare('SELECT id FROM settings ORDER BY id ASC LIMIT 1')
+    .get() as { id: number };
+
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE study_years_with_setting (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        year_no INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        first_semester_date TEXT NOT NULL,
+        second_semester_date TEXT NOT NULL,
+        setting_id INTEGER NOT NULL REFERENCES settings(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO study_years_with_setting
+      SELECT id, year_no, name, first_semester_date, second_semester_date, ${defaultSetting.id}
+      FROM study_years;
+    `);
+    sqliteDb.exec('DROP TABLE study_years;');
+    sqliteDb.exec('ALTER TABLE study_years_with_setting RENAME TO study_years;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
+
+// Drop the legacy UNIQUE/CHECK constraint on year_no in existing databases
+const studyYearsTableSqlNow = (
+  sqliteDb
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'study_years'")
+    .get() as { sql: string } | undefined
+)?.sql;
+if (studyYearsTableSqlNow && /UNIQUE CHECK \(year_no > 0\)/.test(studyYearsTableSqlNow)) {
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE study_years_new (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        year_no INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        first_semester_date TEXT NOT NULL,
+        second_semester_date TEXT NOT NULL,
+        setting_id INTEGER NOT NULL REFERENCES settings(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO study_years_new
+      SELECT id, year_no, name, first_semester_date, second_semester_date, setting_id
+      FROM study_years;
+    `);
+    sqliteDb.exec('DROP TABLE study_years;');
+    sqliteDb.exec('ALTER TABLE study_years_new RENAME TO study_years;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
+
+// Add required code column to existing classes tables
+if (!columnNames('classes').includes('code')) {
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE classes_with_code (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        code INTEGER NOT NULL,
+        stage TEXT NOT NULL DEFAULT 'primary',
+        setting_id INTEGER NOT NULL REFERENCES settings(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO classes_with_code (id, name, code, stage, setting_id)
+      SELECT id, name, ROW_NUMBER() OVER (ORDER BY id), stage, setting_id FROM classes;
+    `);
+    sqliteDb.exec('DROP TABLE classes;');
+    sqliteDb.exec('ALTER TABLE classes_with_code RENAME TO classes;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
+
+// Rename legacy settings_id column in classes to setting_id
+if (columnNames('classes').includes('settings_id') && !columnNames('classes').includes('setting_id')) {
+  sqliteDb.exec('ALTER TABLE classes RENAME COLUMN settings_id TO setting_id');
+}
+
 // Add stage column to classes if missing (migration for existing databases)
 if (tableExists('classes') && !columnNames('classes').includes('stage')) {
   sqliteDb.exec("ALTER TABLE classes ADD COLUMN stage TEXT NOT NULL DEFAULT 'primary'");
+}
+
+// Add required setting_id referencing settings(id) to existing classes tables
+if (!columnNames('classes').includes('setting_id')) {
+  const defaultSetting = sqliteDb
+    .prepare('SELECT id FROM settings ORDER BY id ASC LIMIT 1')
+    .get() as { id: number };
+
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE classes_with_setting (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        code INTEGER NOT NULL,
+        stage TEXT NOT NULL DEFAULT 'primary',
+        setting_id INTEGER NOT NULL REFERENCES settings(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO classes_with_setting
+      SELECT id, name, ROW_NUMBER() OVER (ORDER BY id), stage, ${defaultSetting.id} FROM classes;
+    `);
+    sqliteDb.exec('DROP TABLE classes;');
+    sqliteDb.exec('ALTER TABLE classes_with_setting RENAME TO classes;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
 }
 
 
