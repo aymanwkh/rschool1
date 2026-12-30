@@ -25,7 +25,7 @@ export interface ClassTable {
   name: string;
   code: number;
   stage: ClassStage;
-  setting_id: number;
+  school_id: number;
 }
 
 export interface DepartmentTable {
@@ -68,18 +68,13 @@ export interface StudyYearTable {
   name: string;
   first_semester_date: string;
   second_semester_date: string;
-  setting_id: number;
+  school_id: number;
 }
 
 export interface SubjectTable {
   id: Generated<number>;
   name: string;
-  setting_id: number;
-}
-
-export interface SubjectClassTable {
-  subject_id: number;
-  class_id: number;
+  school_id: number;
 }
 
 export interface RegistrationTable {
@@ -90,9 +85,39 @@ export interface RegistrationTable {
   entry_date: Generated<string>;
 }
 
-export interface SettingsTable {
+export type YesNo = 'yes' | 'no';
+
+export interface SchoolTable {
   id: Generated<number>;
   name: string;
+  expire_date: string | null;
+  multi_branch: YesNo;
+  multi_program: YesNo;
+  address: string | null;
+  logo: string | null;
+}
+
+export interface ProgramTable {
+  id: Generated<number>;
+  name: string;
+  school_id: number;
+}
+
+export interface BranchTable {
+  id: Generated<number>;
+  name: string;
+  school_id: number;
+  address: string;
+}
+
+export interface ClassBranchTable {
+  class_id: number;
+  branch_id: number;
+}
+
+export interface ClassProgramTable {
+  class_id: number;
+  program_id: number;
 }
 
 export interface DatabaseSchema {
@@ -104,9 +129,12 @@ export interface DatabaseSchema {
   students: StudentTable;
   study_years: StudyYearTable;
   subjects: SubjectTable;
-  subject_classes: SubjectClassTable;
   registration: RegistrationTable;
-  settings: SettingsTable;
+  schools: SchoolTable;
+  programs: ProgramTable;
+  branches: BranchTable;
+  class_branches: ClassBranchTable;
+  class_programs: ClassProgramTable;
 }
 
 const sqliteDb = new Database('app.db');
@@ -142,8 +170,8 @@ const CLASSES_TABLE_SQL = `
     name TEXT NOT NULL,
     code INTEGER NOT NULL,
     stage TEXT NOT NULL DEFAULT 'primary',
-    setting_id INTEGER NOT NULL REFERENCES settings(id),
-    UNIQUE (setting_id, code)
+    school_id INTEGER NOT NULL REFERENCES schools(id),
+    UNIQUE (school_id, code)
   );
 `;
 
@@ -195,8 +223,8 @@ const STUDY_YEARS_TABLE_SQL = `
     name TEXT NOT NULL,
     first_semester_date TEXT NOT NULL,
     second_semester_date TEXT NOT NULL,
-    setting_id INTEGER NOT NULL REFERENCES settings(id),
-    UNIQUE (setting_id, year_no)
+    school_id INTEGER NOT NULL REFERENCES schools(id),
+    UNIQUE (school_id, year_no)
   );
 `;
 
@@ -204,15 +232,7 @@ const SUBJECTS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    setting_id INTEGER NOT NULL REFERENCES settings(id)
-  );
-`;
-
-const SUBJECT_CLASSES_TABLE_SQL = `
-  CREATE TABLE IF NOT EXISTS subject_classes (
-    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
-    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-    PRIMARY KEY (subject_id, class_id)
+    school_id INTEGER NOT NULL REFERENCES schools(id)
   );
 `;
 
@@ -229,10 +249,48 @@ const REGISTRATION_TABLE_SQL = `
   );
 `;
 
-const SETTINGS_TABLE_SQL = `
-  CREATE TABLE IF NOT EXISTS settings (
+const SCHOOLS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS schools (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL
+    name TEXT NOT NULL,
+    expire_date DATE,
+    multi_branch TEXT NOT NULL DEFAULT 'no' CHECK (multi_branch IN ('yes', 'no')),
+    multi_program TEXT NOT NULL DEFAULT 'no' CHECK (multi_program IN ('yes', 'no')),
+    address TEXT,
+    logo TEXT
+  );
+`;
+
+const PROGRAMS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS programs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    school_id INTEGER NOT NULL REFERENCES schools(id)
+  );
+`;
+
+const BRANCHES_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS branches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    school_id INTEGER NOT NULL REFERENCES schools(id),
+    address TEXT NOT NULL DEFAULT ''
+  );
+`;
+
+const CLASS_BRANCHES_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS class_branches (
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    branch_id INTEGER NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+    PRIMARY KEY (class_id, branch_id)
+  );
+`;
+
+const CLASS_PROGRAMS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS class_programs (
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    program_id INTEGER NOT NULL REFERENCES programs(id) ON DELETE CASCADE,
+    PRIMARY KEY (class_id, program_id)
   );
 `;
 
@@ -342,17 +400,124 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
 
 sqliteDb.exec(USERS_TABLE_SQL);
 sqliteDb.exec(COUNTRIES_TABLE_SQL);
-sqliteDb.exec(SETTINGS_TABLE_SQL);
+
+// Drop legacy subject_classes table
+sqliteDb.exec('DROP TABLE IF EXISTS subject_classes;');
+
+// Rename legacy settings table to schools
+if (tableExists('settings') && !tableExists('schools')) {
+  sqliteDb.exec('ALTER TABLE settings RENAME TO schools;');
+}
+sqliteDb.exec(SCHOOLS_TABLE_SQL);
+
+// Add school detail columns to existing databases
+const schoolColumns = columnNames('schools');
+if (!schoolColumns.includes('expire_date')) {
+  sqliteDb.exec('ALTER TABLE schools ADD COLUMN expire_date DATE');
+}
+if (!schoolColumns.includes('multi_branch')) {
+  sqliteDb.exec(
+    "ALTER TABLE schools ADD COLUMN multi_branch TEXT NOT NULL DEFAULT 'no' CHECK (multi_branch IN ('yes', 'no'))",
+  );
+}
+if (!schoolColumns.includes('multi_program')) {
+  sqliteDb.exec(
+    "ALTER TABLE schools ADD COLUMN multi_program TEXT NOT NULL DEFAULT 'no' CHECK (multi_program IN ('yes', 'no'))",
+  );
+}
+if (!schoolColumns.includes('address')) {
+  sqliteDb.exec('ALTER TABLE schools ADD COLUMN address TEXT');
+}
+if (!schoolColumns.includes('logo')) {
+  sqliteDb.exec('ALTER TABLE schools ADD COLUMN logo TEXT');
+}
+
+sqliteDb.exec(PROGRAMS_TABLE_SQL);
+sqliteDb.exec(BRANCHES_TABLE_SQL);
+sqliteDb.exec(CLASS_BRANCHES_TABLE_SQL);
+sqliteDb.exec(CLASS_PROGRAMS_TABLE_SQL);
+
+// Rebuild tables whose foreign keys still reference the old settings table name
+function tableSql(name: string) {
+  return (
+    sqliteDb
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(name) as { sql: string } | undefined
+  )?.sql;
+}
+if (tableExists('study_years') && /REFERENCES\s+settings\s*\(/i.test(tableSql('study_years') || '')) {
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE study_years_schools (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        year_no INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        first_semester_date TEXT NOT NULL,
+        second_semester_date TEXT NOT NULL,
+        setting_id INTEGER NOT NULL REFERENCES schools(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO study_years_schools
+      SELECT id, year_no, name, first_semester_date, second_semester_date, setting_id
+      FROM study_years;
+    `);
+    sqliteDb.exec('DROP TABLE study_years;');
+    sqliteDb.exec('ALTER TABLE study_years_schools RENAME TO study_years;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
+if (tableExists('classes') && /REFERENCES\s+settings\s*\(/i.test(tableSql('classes') || '')) {
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE classes_schools (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        code INTEGER NOT NULL,
+        stage TEXT NOT NULL DEFAULT 'primary',
+        setting_id INTEGER NOT NULL REFERENCES schools(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO classes_schools (id, name, code, stage, setting_id)
+      SELECT id, name, code, stage, setting_id FROM classes;
+    `);
+    sqliteDb.exec('DROP TABLE classes;');
+    sqliteDb.exec('ALTER TABLE classes_schools RENAME TO classes;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
+if (tableExists('subjects') && /REFERENCES\s+settings\s*\(/i.test(tableSql('subjects') || '')) {
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE subjects_schools (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        setting_id INTEGER NOT NULL REFERENCES schools(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO subjects_schools (id, name, setting_id)
+      SELECT id, name, setting_id FROM subjects;
+    `);
+    sqliteDb.exec('DROP TABLE subjects;');
+    sqliteDb.exec('ALTER TABLE subjects_schools RENAME TO subjects;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
 sqliteDb.exec(CLASSES_TABLE_SQL);
 sqliteDb.exec(DEPARTMENTS_TABLE_SQL);
 sqliteDb.exec(PARENTS_TABLE_SQL);
 
-// Seed a default setting so classes and study years always have a setting to reference
-const settingCount = sqliteDb
-  .prepare('SELECT COUNT(*) as count FROM settings')
+// Seed a default school so classes and study years always have a school to reference
+const schoolCount = sqliteDb
+  .prepare('SELECT COUNT(*) as count FROM schools')
   .get() as { count: number };
-if (settingCount.count === 0) {
-  sqliteDb.prepare('INSERT INTO settings (name) VALUES (?)').run('الإعداد الافتراضي');
+if (schoolCount.count === 0) {
+  sqliteDb.prepare('INSERT INTO schools (name) VALUES (?)').run('المدرسة الافتراضية');
 }
 
 const parentColumns = new Set(columnNames('parents'));
@@ -425,10 +590,13 @@ if (studyYearColumns.has('first_semster_date') && !studyYearColumns.has('first_s
   sqliteDb.exec('ALTER TABLE study_years RENAME COLUMN first_semster_date TO first_semester_date');
 }
 
-// Add required setting_id referencing settings(id) to existing databases
-if (!columnNames('study_years').includes('setting_id')) {
+// Add required school_id referencing schools(id) to existing databases
+if (
+  !columnNames('study_years').includes('setting_id') &&
+  !columnNames('study_years').includes('school_id')
+) {
   const defaultSetting = sqliteDb
-    .prepare('SELECT id FROM settings ORDER BY id ASC LIMIT 1')
+    .prepare('SELECT id FROM schools ORDER BY id ASC LIMIT 1')
     .get() as { id: number };
 
   sqliteDb.pragma('foreign_keys = OFF');
@@ -440,7 +608,7 @@ if (!columnNames('study_years').includes('setting_id')) {
         name TEXT NOT NULL,
         first_semester_date TEXT NOT NULL,
         second_semester_date TEXT NOT NULL,
-        setting_id INTEGER NOT NULL REFERENCES settings(id)
+        setting_id INTEGER NOT NULL REFERENCES schools(id)
       );
     `);
     sqliteDb.exec(`
@@ -470,7 +638,7 @@ if (studyYearsTableSqlNow && /UNIQUE CHECK \(year_no > 0\)/.test(studyYearsTable
         name TEXT NOT NULL,
         first_semester_date TEXT NOT NULL,
         second_semester_date TEXT NOT NULL,
-        setting_id INTEGER NOT NULL REFERENCES settings(id)
+        setting_id INTEGER NOT NULL REFERENCES schools(id)
       );
     `);
     sqliteDb.exec(`
@@ -489,7 +657,10 @@ const studyYearsTableSql = (
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'study_years'")
     .get() as { sql: string } | undefined
 )?.sql;
-if (!studyYearsTableSql || !/UNIQUE\s*\(\s*setting_id\s*,\s*year_no\s*\)/i.test(studyYearsTableSql)) {
+if (
+  !studyYearsTableSql ||
+  !/UNIQUE\s*\(\s*(?:setting_id|school_id)\s*,\s*year_no\s*\)/i.test(studyYearsTableSql)
+) {
   sqliteDb.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS study_years_setting_id_year_no_unique
     ON study_years (setting_id, year_no)
@@ -506,7 +677,7 @@ if (!columnNames('classes').includes('code')) {
         name TEXT NOT NULL,
         code INTEGER NOT NULL,
         stage TEXT NOT NULL DEFAULT 'primary',
-        setting_id INTEGER NOT NULL REFERENCES settings(id)
+        setting_id INTEGER NOT NULL REFERENCES schools(id)
       );
     `);
     sqliteDb.exec(`
@@ -529,10 +700,10 @@ if (tableExists('classes') && !columnNames('classes').includes('stage')) {
   sqliteDb.exec("ALTER TABLE classes ADD COLUMN stage TEXT NOT NULL DEFAULT 'primary'");
 }
 
-// Add required setting_id referencing settings(id) to existing classes tables
-if (!columnNames('classes').includes('setting_id')) {
+// Add required school_id referencing schools(id) to existing classes tables
+if (!columnNames('classes').includes('setting_id') && !columnNames('classes').includes('school_id')) {
   const defaultSetting = sqliteDb
-    .prepare('SELECT id FROM settings ORDER BY id ASC LIMIT 1')
+    .prepare('SELECT id FROM schools ORDER BY id ASC LIMIT 1')
     .get() as { id: number };
 
   sqliteDb.pragma('foreign_keys = OFF');
@@ -543,7 +714,7 @@ if (!columnNames('classes').includes('setting_id')) {
         name TEXT NOT NULL,
         code INTEGER NOT NULL,
         stage TEXT NOT NULL DEFAULT 'primary',
-        setting_id INTEGER NOT NULL REFERENCES settings(id)
+        setting_id INTEGER NOT NULL REFERENCES schools(id)
       );
     `);
     sqliteDb.exec(`
@@ -561,7 +732,7 @@ const classesTableSql = (
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'classes'")
     .get() as { sql: string } | undefined
 )?.sql;
-if (!classesTableSql || !/UNIQUE\s*\(\s*setting_id\s*,\s*code\s*\)/i.test(classesTableSql)) {
+if (!classesTableSql || !/UNIQUE\s*\(\s*(?:setting_id|school_id)\s*,\s*code\s*\)/i.test(classesTableSql)) {
   sqliteDb.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS classes_setting_id_code_unique
     ON classes (setting_id, code)
@@ -569,7 +740,13 @@ if (!classesTableSql || !/UNIQUE\s*\(\s*setting_id\s*,\s*code\s*\)/i.test(classe
 }
 
 sqliteDb.exec(SUBJECTS_TABLE_SQL);
-sqliteDb.exec(SUBJECT_CLASSES_TABLE_SQL);
+
+// Rename legacy setting_id column to school_id in study_years, classes, and subjects
+for (const table of ['study_years', 'classes', 'subjects']) {
+  if (columnNames(table).includes('setting_id') && !columnNames(table).includes('school_id')) {
+    sqliteDb.exec(`ALTER TABLE ${table} RENAME COLUMN setting_id TO school_id`);
+  }
+}
 
 // Seed default countries if the table is empty
 const existingCountryCount = sqliteDb
@@ -587,7 +764,7 @@ if (existingCountryCount.count === 0) {
     { name: 'الولايات المتحدة', phone_code: '+1' },
   ];
   for (const row of countries) {
-    insertCountry.run(row);
+    insertCountry.run(row.name, row.phone_code);
   }
 }
 

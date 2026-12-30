@@ -260,9 +260,9 @@ export default function CountriesPage() {
         <Box>
           <Text size="sm" c="dimmed" mb={4}>{t('countries.title')}</Text>
         </Box>
-        <Button leftSection={<IconPlus size={17} />} onClick={startCreate}>
-          {t('countries.addCountry')}
-        </Button>
+        <ActionIcon size={42} variant="light" aria-label="ActionIcon with size as a number" onClick={startCreate}>
+          <IconPlus size={20} />
+        </ActionIcon>
       </Group>
 
       <Paper withBorder radius="sm" p={0}>

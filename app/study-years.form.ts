@@ -3,7 +3,7 @@ export interface StudyYearValues {
   name: string;
   first_semester_date: string;
   second_semester_date: string;
-  setting_id: number;
+  school_id: number;
 }
 
 export function isValidDate(value: string) {

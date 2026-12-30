@@ -74,8 +74,8 @@ const NAV_DATA: NavItem[] = [
     icon: <IconUsers size={18} />,
   },
   {
-    label: 'dashboard.settings',
-    to: '/dashboard/settings',
+    label: 'dashboard.schools',
+    to: '/dashboard/schools',
     icon: <IconSettings size={18} />,
   },
 ];

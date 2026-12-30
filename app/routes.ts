@@ -11,7 +11,7 @@ export default [
     route('parents/new', 'routes/parent-new.tsx', { id: 'dashboard-parent-new-route' }),
     route('parents/:parentId/edit', 'routes/parent-edit.tsx', { id: 'dashboard-parent-edit-route' }),
     route('parents/:parentId', 'routes/parent-info.tsx', { id: 'dashboard-parent-route' }),
-    route('settings', 'routes/settings.tsx', { id: 'dashboard-settings-route' }),
-    route('settings/:settingId', 'routes/settings-detail.tsx', { id: 'dashboard-settings-detail-route' }),
+    route('schools', 'routes/schools.tsx', { id: 'dashboard-schools-route' }),
+    route('schools/:schoolId', 'routes/school-detail.tsx', { id: 'dashboard-school-detail-route' }),
   ]),
 ] satisfies RouteConfig;
