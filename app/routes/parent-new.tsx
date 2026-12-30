@@ -35,7 +35,7 @@ import {
   type ParentFormValues,
 } from '~/parents.server';
 import { getParentBirthDateLimits, isParentBirthDateInAgeRange } from '~/parents.utils';
-import { requireUserId } from '~/session.server';
+import { requireRole } from '~/session.server';
 import { getCurrentStudyYear } from '~/study-years.server';
 
 interface StudentDraft {
@@ -82,7 +82,7 @@ const STUDENT_RELATIONSHIPS: StudentRelationshipType[] = [
 ];
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin', 'editor']);
   const [countries, classes, currentStudyYear] = await Promise.all([
     loadParentFormOptions(),
     db.selectFrom('classes').select(['id', 'name', 'stage']).orderBy('name').execute(),
@@ -92,7 +92,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 }
 
 export async function action({ request }: ActionFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin', 'editor']);
   const formData = await request.formData();
   const values = readParentFormValues(formData);
   const studentsResult = readStudentRegistrationInputs(formData);

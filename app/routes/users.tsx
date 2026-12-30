@@ -25,7 +25,7 @@ import { useDisclosure } from '@mantine/hooks';
 import { Form, useActionData, useFetcher, useLoaderData, useNavigation, useSearchParams } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { db } from '~/db.server';
-import { requireUserId } from '~/session.server';
+import { requireRole } from '~/session.server';
 import {
   IconEdit,
   IconPlus,
@@ -55,8 +55,7 @@ const STATUS_LABELS: Record<UserStatus, string> = {
 
 interface User {
   id: number;
-  name: string;
-  email: string;
+  username: string;
   role: UserRole;
   status: UserStatus;
 }
@@ -76,15 +75,13 @@ function isStatus(value: string): value is UserStatus {
 
 function toUser(row: {
   id: number;
-  name: string;
-  email: string;
+  username: string;
   role: string;
   status: string;
 }): User {
   return {
     id: row.id,
-    name: row.name,
-    email: row.email,
+    username: row.username,
     role: isRole(row.role) ? row.role : 'viewer',
     status: isStatus(row.status) ? row.status : 'active',
   };
@@ -97,14 +94,7 @@ async function loadUsersPage({ page: requestedPage, query: searchQuery }: { page
   let filteredQuery = db.selectFrom('users');
   if (normalizedQuery) {
     const pattern = `%${normalizedQuery}%`;
-    filteredQuery = filteredQuery.where((eb) => {
-      const conditions = [
-        eb('name', 'like', pattern),
-        eb('email', 'like', pattern),
-      ];
-
-      return eb.or(conditions);
-    });
+    filteredQuery = filteredQuery.where('username', 'like', pattern);
   }
 
   const [stats, filteredCountRow] = await Promise.all([
@@ -134,7 +124,7 @@ async function loadUsersPage({ page: requestedPage, query: searchQuery }: { page
     : 1;
 
   const rows = await filteredQuery
-    .select(['id', 'name', 'email', 'role', 'status'])
+    .select(['id', 'username', 'role', 'status'])
     .orderBy('id', 'desc')
     .limit(PAGE_SIZE)
     .offset((page - 1) * PAGE_SIZE)
@@ -158,12 +148,12 @@ async function loadUsersPage({ page: requestedPage, query: searchQuery }: { page
 type UsersPageData = Awaited<ReturnType<typeof loadUsersPage>>;
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin']);
   return loadUsersPage({ page: 1, query: '' });
 }
 
 export async function action({ request }: ActionFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin']);
 
   const formData = await request.formData();
   const intent = String(formData.get('intent') || '');
@@ -186,11 +176,10 @@ export async function action({ request }: ActionFunctionArgs) {
   }
 
   if (intent === 'create' || intent === 'update') {
-    const name = String(formData.get('name') || '').trim();
-    const email = String(formData.get('email') || '').trim().toLowerCase();
+    const username = String(formData.get('username') || '').trim();
     const roleValue = String(formData.get('role') || '').trim();
 
-    if (!name || !email || !isRole(roleValue)) {
+    if (!username || !isRole(roleValue)) {
       return { error: 'users.errors.invalidForm' };
     }
 
@@ -198,12 +187,11 @@ export async function action({ request }: ActionFunctionArgs) {
       await db
         .insertInto('users')
         .values({
-          name,
-          email,
-          username: email,
+          username,
           password_hash: null,
           role: roleValue,
           status: 'active',
+          school_id: null,
         })
         .execute();
       return { success: true as const, intent: 'create' as const };
@@ -217,8 +205,7 @@ export async function action({ request }: ActionFunctionArgs) {
     await db
       .updateTable('users')
       .set({
-        name,
-        email,
+        username,
         role: roleValue,
       })
       .where('id', '=', id)
@@ -251,8 +238,7 @@ export default function UsersPage() {
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
   const [role, setRole] = useState<UserRole>('viewer');
 
   const isSaving = navigation.state === 'submitting';
@@ -348,8 +334,7 @@ export default function UsersPage() {
   function startCreate() {
     setModalMode('create');
     setSelectedUser(null);
-    setName('');
-    setEmail('');
+    setUsername('');
     setRole('viewer');
     openModal();
   }
@@ -357,8 +342,7 @@ export default function UsersPage() {
   function startEdit(user: User) {
     setModalMode('edit');
     setSelectedUser(user);
-    setName(user.name);
-    setEmail(user.email);
+    setUsername(user.username);
     setRole(user.role);
     openModal();
   }
@@ -378,7 +362,7 @@ export default function UsersPage() {
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     // Let the form submit normally via React Router Form; just keep client-side required checks.
-    if (!name.trim() || !email.trim()) {
+    if (!username.trim()) {
       event.preventDefault();
     }
   }
@@ -447,11 +431,10 @@ export default function UsersPage() {
                   <Table.Td>
                     <Group gap="sm" wrap="nowrap">
                       <Avatar color="teal" radius="xl" size={38}>
-                        {user.name.replace(/\s+/g, '').slice(0, 2)}
+                        {user.username.replace(/\s+/g, '').slice(0, 2)}
                       </Avatar>
                       <Box>
-                        <Text size="sm" fw={600} mih={20}>{user.name}</Text>
-                        <Text size="xs" c="dimmed">{user.email}</Text>
+                        <Text size="sm" fw={600} mih={20}>{user.username}</Text>
                       </Box>
                     </Group>
                   </Table.Td>
@@ -464,7 +447,7 @@ export default function UsersPage() {
                   <Table.Td>
                     <Group gap={4} wrap="nowrap">
                       <Tooltip label={t('users.edit')}>
-                        <ActionIcon variant="subtle" color="blue" aria-label={t('users.editAria', { name: user.name })} onClick={() => startEdit(user)}>
+                        <ActionIcon variant="subtle" color="blue" aria-label={t('users.editAria', { name: user.username })} onClick={() => startEdit(user)}>
                           <IconEdit size={17} />
                         </ActionIcon>
                       </Tooltip>
@@ -472,7 +455,7 @@ export default function UsersPage() {
                         <ActionIcon
                           variant="subtle"
                           color="red"
-                          aria-label={t('users.deleteAria', { name: user.name })}
+                          aria-label={t('users.deleteAria', { name: user.username })}
                           onClick={() => startDelete(user)}
                           loading={deleteFetcher.state !== 'idle' && deleteFetcher.formData?.get('id') === String(user.id)}
                         >
@@ -522,8 +505,7 @@ export default function UsersPage() {
           <Stack gap="md">
             <input type="hidden" name="intent" value={modalMode === 'edit' ? 'update' : 'create'} />
             {modalMode === 'edit' && selectedUser && <input type="hidden" name="id" value={selectedUser.id} />}
-            <TextInput label={t('users.nameLabel')} name="name" placeholder={t('users.namePlaceholder')} value={name} onChange={(event) => setName(event.currentTarget.value)} required autoFocus />
-            <TextInput label={t('users.emailLabel')} name="email" placeholder="name@example.com" type="email" value={email} onChange={(event) => setEmail(event.currentTarget.value)} required />
+            <TextInput label={t('users.usernameLabel')} name="username" value={username} onChange={(event) => setUsername(event.currentTarget.value)} required autoFocus />
             <Select
               label={t('users.roleLabel')}
               name="role"

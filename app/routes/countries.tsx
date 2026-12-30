@@ -19,7 +19,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { IconEdit, IconPlus, IconSearch, IconTrash } from '@tabler/icons-react';
 import { db } from '~/db.server';
-import { requireUserId } from '~/session.server';
+import { requireRole } from '~/session.server';
 import { notify } from '~/utils/notify';
 import { confirmAction } from '~/utils/confirm';
 
@@ -62,12 +62,12 @@ async function loadCountriesPage({ page: requestedPage, query }: { page: number;
 type CountriesPageData = Awaited<ReturnType<typeof loadCountriesPage>>;
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin']);
   return loadCountriesPage({ page: 1, query: '' });
 }
 
 export async function action({ request }: ActionFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin']);
   const formData = await request.formData();
   const intent = String(formData.get('intent') || '');
 

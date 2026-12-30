@@ -12,10 +12,10 @@ import {
   type ParentFormValues,
 } from '~/parents.server';
 import { getParentBirthDateLimits } from '~/parents.utils';
-import { requireUserId } from '~/session.server';
+import { requireRole } from '~/session.server';
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin', 'editor']);
   const parentId = Number(params.parentId);
   if (!Number.isInteger(parentId) || parentId <= 0) {
     throw new Response('Not Found', { status: 404 });
@@ -68,7 +68,7 @@ const EMPTY_PARENT: ParentFormValues = {
 };
 
 export async function action({ request, params }: ActionFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin', 'editor']);
   const parentId = Number(params.parentId);
   if (!Number.isInteger(parentId) || parentId <= 0) {
     return { error: 'parents.errors.invalidId' as const };

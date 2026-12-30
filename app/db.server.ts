@@ -4,12 +4,11 @@ import bcrypt from 'bcryptjs';
 
 export interface UserTable {
   id: Generated<number>;
-  name: string;
-  email: string;
   username: string;
   password_hash: string | null;
   role: string;
   status: string;
+  school_id: number | null;
 }
 
 export interface CountryTable {
@@ -71,6 +70,13 @@ export interface StudyYearTable {
   school_id: number;
 }
 
+export interface ExamTable {
+  id: Generated<number>;
+  name: string;
+  school_id: number;
+  percent: number;
+}
+
 export type SubjectType = 'single' | 'group';
 
 export interface SubjectTable {
@@ -83,6 +89,20 @@ export interface SubjectTable {
 export interface SubjectDetailTable {
   master_subject_id: number;
   detail_subject_id: number;
+}
+
+export type ClassSubjectMarkType =
+  | 'include in average'
+  | 'not include in average'
+  | 'pass /not pass';
+
+export interface ClassSubjectTable {
+  id: Generated<number>;
+  class_id: number;
+  subject_id: number;
+  min_mark: number;
+  max_mark: number;
+  mark_type: ClassSubjectMarkType;
 }
 
 export interface RegistrationTable {
@@ -98,6 +118,7 @@ export type YesNo = 'yes' | 'no';
 export interface SchoolTable {
   id: Generated<number>;
   name: string;
+  admin_email: string | null;
   expire_date: string | null;
   multi_branch: YesNo;
   multi_program: YesNo;
@@ -136,8 +157,10 @@ export interface DatabaseSchema {
   parents: ParentTable;
   students: StudentTable;
   study_years: StudyYearTable;
+  exams: ExamTable;
   subjects: SubjectTable;
   subject_details: SubjectDetailTable;
+  class_subjects: ClassSubjectTable;
   registration: RegistrationTable;
   schools: SchoolTable;
   programs: ProgramTable;
@@ -156,12 +179,11 @@ export const db = new Kysely<DatabaseSchema>({
 const USERS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL UNIQUE,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT,
     role TEXT NOT NULL DEFAULT 'viewer',
-    status TEXT NOT NULL DEFAULT 'active'
+    status TEXT NOT NULL DEFAULT 'active',
+    school_id INTEGER REFERENCES schools(id)
   );
 `;
 
@@ -237,6 +259,15 @@ const STUDY_YEARS_TABLE_SQL = `
   );
 `;
 
+const EXAMS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS exams (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    school_id INTEGER NOT NULL REFERENCES schools(id),
+    percent REAL NOT NULL CHECK (percent >= 0 AND percent <= 100)
+  );
+`;
+
 const SUBJECTS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -252,6 +283,19 @@ const SUBJECT_DETAILS_TABLE_SQL = `
     detail_subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
     PRIMARY KEY (master_subject_id, detail_subject_id),
     CHECK (master_subject_id <> detail_subject_id)
+  );
+`;
+
+const CLASS_SUBJECTS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS class_subjects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    class_id INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    min_mark INTEGER NOT NULL,
+    max_mark INTEGER NOT NULL,
+    mark_type TEXT NOT NULL CHECK (
+      mark_type IN ('include in average', 'not include in average', 'pass /not pass')
+    )
   );
 `;
 
@@ -272,6 +316,7 @@ const SCHOOLS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS schools (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
+    admin_email TEXT,
     expire_date DATE,
     multi_branch TEXT NOT NULL DEFAULT 'no' CHECK (multi_branch IN ('yes', 'no')),
     multi_program TEXT NOT NULL DEFAULT 'no' CHECK (multi_program IN ('yes', 'no')),
@@ -329,7 +374,13 @@ const hadDirectoryUsers = tableExists('directory_users');
 const hadUsers = tableExists('users');
 const existingUserColumns = hadUsers ? columnNames('users') : [];
 const hasUnifiedUsers =
-  hadUsers && existingUserColumns.includes('name') && existingUserColumns.includes('email');
+  hadUsers &&
+  ((existingUserColumns.includes('name') && existingUserColumns.includes('email')) ||
+    (existingUserColumns.includes('username') &&
+      existingUserColumns.includes('password_hash') &&
+      existingUserColumns.includes('role') &&
+      existingUserColumns.includes('status') &&
+      existingUserColumns.includes('school_id')));
 
 // Migrate legacy `users` + `directory_users` tables into a single `users` table.
 if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
@@ -343,7 +394,8 @@ if (hadDirectoryUsers || (hadUsers && !hasUnifiedUsers)) {
         username TEXT NOT NULL UNIQUE,
         password_hash TEXT,
         role TEXT NOT NULL DEFAULT 'viewer',
-        status TEXT NOT NULL DEFAULT 'active'
+        status TEXT NOT NULL DEFAULT 'active',
+        school_id INTEGER REFERENCES schools(id)
       );
     `);
 
@@ -428,6 +480,35 @@ if (tableExists('settings') && !tableExists('schools')) {
   sqliteDb.exec('ALTER TABLE settings RENAME TO schools;');
 }
 sqliteDb.exec(SCHOOLS_TABLE_SQL);
+sqliteDb.exec(EXAMS_TABLE_SQL);
+
+if (!columnNames('users').includes('school_id')) {
+  sqliteDb.exec('ALTER TABLE users ADD COLUMN school_id INTEGER REFERENCES schools(id)');
+}
+
+const userColumns = columnNames('users');
+if (userColumns.includes('name') || userColumns.includes('email')) {
+  sqliteDb.pragma('foreign_keys = OFF');
+  sqliteDb.transaction(() => {
+    sqliteDb.exec(`
+      CREATE TABLE users_without_name_email (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT,
+        role TEXT NOT NULL DEFAULT 'viewer',
+        status TEXT NOT NULL DEFAULT 'active',
+        school_id INTEGER REFERENCES schools(id)
+      );
+    `);
+    sqliteDb.exec(`
+      INSERT INTO users_without_name_email (id, username, password_hash, role, status, school_id)
+      SELECT id, username, password_hash, role, status, school_id FROM users;
+    `);
+    sqliteDb.exec('DROP TABLE users;');
+    sqliteDb.exec('ALTER TABLE users_without_name_email RENAME TO users;');
+  })();
+  sqliteDb.pragma('foreign_keys = ON');
+}
 
 // Add school detail columns to existing databases
 const schoolColumns = columnNames('schools');
@@ -449,6 +530,9 @@ if (!schoolColumns.includes('address')) {
 }
 if (!schoolColumns.includes('logo')) {
   sqliteDb.exec('ALTER TABLE schools ADD COLUMN logo TEXT');
+}
+if (!schoolColumns.includes('admin_email')) {
+  sqliteDb.exec('ALTER TABLE schools ADD COLUMN admin_email TEXT');
 }
 
 sqliteDb.exec(PROGRAMS_TABLE_SQL);
@@ -766,6 +850,7 @@ if (!columnNames('subjects').includes('subject_type')) {
   );
 }
 sqliteDb.exec(SUBJECT_DETAILS_TABLE_SQL);
+sqliteDb.exec(CLASS_SUBJECTS_TABLE_SQL);
 
 // Rename legacy setting_id column to school_id in study_years, classes, and subjects
 for (const table of ['study_years', 'classes', 'subjects']) {
@@ -808,33 +893,33 @@ if (!existingAdmin) {
   const hash = bcrypt.hashSync('password123', 10);
   sqliteDb
     .prepare(
-      `INSERT INTO users (name, email, username, password_hash, role, status)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO users (username, password_hash, role, status)
+       VALUES (?, ?, ?, ?)`,
     )
-    .run('مدير النظام', 'admin@example.com', 'admin', hash, 'system_admin', 'active');
+    .run('admin', hash, 'system_admin', 'active');
 }
 
 // Seed default directory-style users only for a brand-new database
 const userCount = sqliteDb.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
 const hasSeedUsers = Boolean(
-  sqliteDb.prepare("SELECT id FROM users WHERE email = 'ahmed.mohamed@example.com'").get(),
+  sqliteDb.prepare("SELECT id FROM users WHERE username = 'ahmed.mohamed@example.com'").get(),
 );
 if (!hadDirectoryUsers && !hadUsers && userCount.count > 0 && !hasSeedUsers) {
   const seedUsers = [
-    { name: 'أحمد محمد', email: 'ahmed.mohamed@example.com', role: 'system_admin', status: 'active' },
-    { name: 'سارة علي', email: 'sara.ali@example.com', role: 'manager', status: 'active' },
-    { name: 'خالد حسن', email: 'khaled.hassan@example.com', role: 'editor', status: 'active' },
-    { name: 'مريم إبراهيم', email: 'maryam.ibrahim@example.com', role: 'viewer', status: 'suspended' },
-    { name: 'يوسف عبدالله', email: 'yousef.abdullah@example.com', role: 'editor', status: 'active' },
-    { name: 'نور الدين سامي', email: 'nour.sami@example.com', role: 'viewer', status: 'active' },
-    { name: 'ليلى محمود', email: 'layla.mahmoud@example.com', role: 'manager', status: 'active' },
-    { name: 'عمر فؤاد', email: 'omar.fouad@example.com', role: 'editor', status: 'suspended' },
-    { name: 'هدى مصطفى', email: 'huda.mostafa@example.com', role: 'viewer', status: 'active' },
+    { username: 'ahmed.mohamed@example.com', role: 'system_admin', status: 'active' },
+    { username: 'sara.ali@example.com', role: 'manager', status: 'active' },
+    { username: 'khaled.hassan@example.com', role: 'editor', status: 'active' },
+    { username: 'maryam.ibrahim@example.com', role: 'viewer', status: 'suspended' },
+    { username: 'yousef.abdullah@example.com', role: 'editor', status: 'active' },
+    { username: 'nour.sami@example.com', role: 'viewer', status: 'active' },
+    { username: 'layla.mahmoud@example.com', role: 'manager', status: 'active' },
+    { username: 'omar.fouad@example.com', role: 'editor', status: 'suspended' },
+    { username: 'huda.mostafa@example.com', role: 'viewer', status: 'active' },
   ];
 
   const insert = sqliteDb.prepare(`
-    INSERT INTO users (name, email, username, password_hash, role, status)
-    VALUES (@name, @email, @email, NULL, @role, @status)
+    INSERT INTO users (username, password_hash, role, status)
+    VALUES (@username, NULL, @role, @status)
   `);
   const insertMany = sqliteDb.transaction((rows: typeof seedUsers) => {
     for (const row of rows) insert.run(row);

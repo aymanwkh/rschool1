@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Link, Outlet, useLocation, Form } from 'react-router';
+import { Form, Link, Outlet, redirect, useLocation, useLoaderData } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import {
   AppShell,
@@ -31,12 +31,14 @@ import {
   IconSettings,
 } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
-import { logout, requireUserId } from '~/session.server';
+import { logout, requireUser } from '~/session.server';
+import type { UserRole } from '~/session.server';
 
 interface NavItem {
   label: string;
   to?: string;
   icon: React.ReactNode;
+  roles: UserRole[];
   children?: { label: string; to: string }[];
 }
 
@@ -46,47 +48,54 @@ const NAV_DATA: NavItem[] = [
     label: 'dashboard.home',
     to: '/dashboard',
     icon: <IconFolder size={18} />,
+    roles: ['system_admin', 'manager', 'editor', 'viewer'],
   },
   {
     label: 'dashboard.users',
     icon: <IconFolder size={18} />,
+    roles: ['system_admin'],
     children: [
       { label: 'dashboard.users.list', to: '/dashboard/users' },
       { label: 'dashboard.users.roles', to: '/dashboard/roles' },
     ],
   },
   {
-    label: 'dashboard.reports',
-    icon: <IconFileText size={18} />,
-    children: [
-      { label: 'dashboard.reports.monthly', to: '/dashboard/reports/monthly' },
-      { label: 'dashboard.reports.audit', to: '/dashboard/reports/audit' },
-    ],
-  },
-  {
     label: 'dashboard.countries',
     to: '/dashboard/countries',
     icon: <IconGlobe size={18} />,
+    roles: ['system_admin'],
   },
   {
     label: 'dashboard.parents',
     to: '/dashboard/parents',
     icon: <IconUsers size={18} />,
+    roles: ['system_admin', 'editor', 'viewer'],
   },
   {
     label: 'dashboard.schools',
     to: '/dashboard/schools',
     icon: <IconSettings size={18} />,
+    roles: ['system_admin', 'manager'],
   },
 ];
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requireUserId(request);
-  return null;
+  const user = await requireUser(request);
+  const pathname = new URL(request.url).pathname.replace(/\/$/, '');
+  if (pathname === '/dashboard' && user.role !== 'system_admin') {
+    if (user.role === 'manager') {
+      if (user.schoolId === null) {
+        throw new Response('Forbidden', { status: 403 });
+      }
+      return redirect(`/dashboard/schools/${user.schoolId}`);
+    }
+    return redirect('/dashboard/parents');
+  }
+  return { role: user.role, schoolId: user.schoolId };
 }
 
 export async function action({ request }: ActionFunctionArgs) {
-  await requireUserId(request);
+  await requireUser(request);
   const formData = await request.formData();
   const intent = String(formData.get('intent') || '');
 
@@ -99,16 +108,28 @@ export async function action({ request }: ActionFunctionArgs) {
 
 export default function DashboardLayout() {
   const { t } = useTranslation();
+  const { role, schoolId } = useLoaderData<typeof loader>();
   const [navOpened, { toggle: toggleNav }] = useDisclosure();
   const [search, setSearch] = useState('');
   const location = useLocation();
 
-  // Translate nav item labels for display and search
-  const navDataWithLabels = NAV_DATA.map((item) => ({
-    ...item,
-    label: t(item.label),
-    children: item.children?.map((child) => ({ ...child, label: t(child.label) })),
-  }));
+  const navDataWithLabels = useMemo(
+    () =>
+      NAV_DATA.filter(
+        (item) =>
+          item.roles.includes(role) &&
+          (role !== 'manager' || item.label !== 'dashboard.schools' || schoolId !== null),
+      ).map((item) => ({
+        ...item,
+        to:
+          role === 'manager' && item.label === 'dashboard.schools' && schoolId !== null
+            ? `/dashboard/schools/${schoolId}`
+            : item.to,
+        label: t(item.label),
+        children: item.children?.map((child) => ({ ...child, label: t(child.label) })),
+      })),
+    [role, schoolId, t],
+  );
 
   // Filter 2-level navigation items by search term
   const filteredNav = useMemo(() => {
@@ -127,7 +148,7 @@ export default function DashboardLayout() {
       }
       return null;
     }).filter(Boolean) as NavItem[];
-  }, [search]);
+  }, [navDataWithLabels, search]);
 
   return (
     <AppShell

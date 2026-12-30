@@ -3,10 +3,10 @@ import { Link, useLoaderData } from 'react-router';
 import type { LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { db } from '~/db.server';
-import { requireUserId } from '~/session.server';
+import { requireRole } from '~/session.server';
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  await requireUserId(request);
+  const user = await requireRole(request, ['system_admin', 'editor', 'viewer']);
   const parentId = Number(params.parentId);
   if (!Number.isInteger(parentId) || parentId <= 0) {
     throw new Response('Not Found', { status: 404 });
@@ -79,12 +79,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     class_name: latestByStudent.get(student.id)?.class_name ?? '-',
   }));
 
-  return { parent, students };
+  return { parent, students, canEdit: user.role !== 'viewer' };
 }
 
 export default function ParentPage() {
   const { t } = useTranslation();
-  const { parent, students } = useLoaderData<typeof loader>();
+  const { parent, students, canEdit } = useLoaderData<typeof loader>();
   const parentFields = [
     ['parents.name', parent.name],
     ['parents.nationality', parent.nationality],
@@ -107,13 +107,15 @@ export default function ParentPage() {
       <Group justify="space-between" align="center">
         <Title order={2}>{t('parents.detailTitle')}</Title>
         <Group>
-          <Button
-            component={Link}
-            to={`/dashboard/parents/${parent.id}/edit`}
-            variant="light"
-          >
-            {t('parents.edit')}
-          </Button>
+          {canEdit && (
+            <Button
+              component={Link}
+              to={`/dashboard/parents/${parent.id}/edit`}
+              variant="light"
+            >
+              {t('parents.edit')}
+            </Button>
+          )}
           <Button component={Link} to="/dashboard/parents" variant="default">
             {t('parents.backToList')}
           </Button>

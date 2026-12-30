@@ -19,6 +19,7 @@ import { DateInput } from '@mantine/dates';
 import { useEffect, useState, type FormEvent } from 'react';
 import {
   Form,
+  Link,
   useActionData,
   useFetcher,
   useLoaderData,
@@ -28,11 +29,10 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { IconEdit, IconPlus, IconTrash } from '@tabler/icons-react';
 import { db } from '~/db.server';
-import { requireUserId } from '~/session.server';
+import { requireRole } from '~/session.server';
 import { notify } from '~/utils/notify';
 import { confirmAction } from '~/utils/confirm';
-import { isValidDate } from '~/study-years.form';
-import { isYesNo, readSchoolValues, type YesNo } from '~/schools.form';
+import { isValidDate } from '~/utils/dates';
 
 type ClassStage = 'primary' | 'secondary';
 
@@ -42,22 +42,18 @@ function isStage(value: string): value is ClassStage {
   return STAGES.includes(value as ClassStage);
 }
 
-interface SchoolDetail {
-  id: number;
-  name: string;
-  expire_date: string | null;
-  multi_branch: 'yes' | 'no';
-  multi_program: 'yes' | 'no';
-  address: string | null;
-  logo: string | null;
-}
-
 interface StudyYearRow {
   id: number;
   year_no: number;
   name: string;
   first_semester_date: string;
   second_semester_date: string;
+}
+
+interface ExamRow {
+  id: number;
+  name: string;
+  percent: number;
 }
 
 interface ClassRow {
@@ -88,15 +84,32 @@ interface BranchRow {
   address: string;
 }
 
+async function requireSchoolAccess(request: Request, schoolId: number) {
+  const user = await requireRole(request, ['system_admin', 'manager']);
+  if (user.role === 'manager' && user.schoolId !== schoolId) {
+    throw new Response('Forbidden', { status: 403 });
+  }
+  return user;
+}
+
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  await requireUserId(request);
   const schoolId = Number(params.schoolId);
   if (!Number.isInteger(schoolId) || schoolId <= 0) {
     throw new Response('Not Found', { status: 404 });
   }
+  const user = await requireSchoolAccess(request, schoolId);
   const school = await db
     .selectFrom('schools')
-    .select(['id', 'name', 'expire_date', 'multi_branch', 'multi_program', 'address', 'logo'])
+    .select([
+      'id',
+      'name',
+      'admin_email',
+      'expire_date',
+      'multi_branch',
+      'multi_program',
+      'address',
+      'logo',
+    ])
     .where('id', '=', schoolId)
     .executeTakeFirst();
   if (!school) {
@@ -104,6 +117,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   }
   const [
     studyYears,
+    exams,
     classRows,
     subjectRows,
     subjectDetailRows,
@@ -117,6 +131,12 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       .select(['id', 'year_no', 'name', 'first_semester_date', 'second_semester_date'])
       .where('school_id', '=', school.id)
       .orderBy('year_no', 'asc')
+      .execute(),
+    db
+      .selectFrom('exams')
+      .select(['id', 'name', 'percent'])
+      .where('school_id', '=', school.id)
+      .orderBy('id', 'asc')
       .execute(),
     db
       .selectFrom('classes')
@@ -200,7 +220,29 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     detailIds: detailIdsByMaster.get(row.id) ?? [],
     detailSubjects: detailNamesByMaster.get(row.id) ?? [],
   }));
-  return { school, studyYears, classes, subjects, programs, branches };
+  return {
+    school,
+    studyYears,
+    exams,
+    classes,
+    subjects,
+    programs,
+    branches,
+    canEditSchool: user.role === 'system_admin',
+  };
+}
+
+function readExamValues(formData: FormData) {
+  const name = String(formData.get('name') || '').trim();
+  const percentText = String(formData.get('percent') || '').trim();
+  const percent = Number(percentText);
+  if (!name || !percentText) {
+    return { error: 'exams.errors.required' as const };
+  }
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    return { error: 'exams.errors.invalidPercent' as const };
+  }
+  return { values: { name, percent } };
 }
 
 async function readScopedStudyYearValues(formData: FormData, expectedSchoolId: number) {
@@ -321,7 +363,7 @@ async function replaceSubjectDetails(subjectId: number, detailIds: number[]) {
   }
 }
 
-function parseIdList(raw: string, error: string) {
+function parseIdList(raw: string, error: string): { ids: number[] } | { error: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw || '[]');
@@ -411,20 +453,48 @@ function isUniqueConstraintViolation(error: unknown) {
 }
 
 export async function action({ request, params }: ActionFunctionArgs) {
-  await requireUserId(request);
   const schoolId = Number(params.schoolId);
+  if (!Number.isInteger(schoolId) || schoolId <= 0) {
+    throw new Response('Not Found', { status: 404 });
+  }
+  await requireSchoolAccess(request, schoolId);
   const formData = await request.formData();
   const intent = String(formData.get('intent') || '');
 
-  if (intent === 'updateSchool') {
-    const result = readSchoolValues(formData);
+  if (intent === 'createExam' || intent === 'updateExam') {
+    const result = readExamValues(formData);
     if ('error' in result) {
       return result;
     }
+    if (intent === 'createExam') {
+      await db
+        .insertInto('exams')
+        .values({ ...result.values, school_id: schoolId })
+        .execute();
+      return { success: true as const, intent };
+    }
+    const id = Number(formData.get('id'));
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return { error: 'exams.errors.invalidId' };
+    }
     await db
-      .updateTable('schools')
+      .updateTable('exams')
       .set(result.values)
-      .where('id', '=', schoolId)
+      .where('id', '=', id)
+      .where('school_id', '=', schoolId)
+      .execute();
+    return { success: true as const, intent };
+  }
+
+  if (intent === 'deleteExam') {
+    const id = Number(formData.get('id'));
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return { error: 'exams.errors.invalidId' };
+    }
+    await db
+      .deleteFrom('exams')
+      .where('id', '=', id)
+      .where('school_id', '=', schoolId)
       .execute();
     return { success: true as const, intent };
   }
@@ -434,7 +504,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
     if (!Number.isInteger(id) || id <= 0) {
       return { error: 'studyYears.errors.invalidId' };
     }
-    await db.deleteFrom('study_years').where('id', '=', id).execute();
+    await db
+      .deleteFrom('study_years')
+      .where('id', '=', id)
+      .where('school_id', '=', schoolId)
+      .execute();
     return { success: true as const, intent };
   }
 
@@ -463,6 +537,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
         .updateTable('study_years')
         .set(result.values)
         .where('id', '=', id)
+        .where('school_id', '=', schoolId)
         .execute();
     } catch (error) {
       if (isUniqueConstraintViolation(error)) {
@@ -503,6 +578,15 @@ export async function action({ request, params }: ActionFunctionArgs) {
     if (!Number.isInteger(id) || id <= 0) {
       return { error: 'subjects.errors.invalidId' };
     }
+    const existing = await db
+      .selectFrom('subjects')
+      .select('id')
+      .where('id', '=', id)
+      .where('school_id', '=', schoolId)
+      .executeTakeFirst();
+    if (!existing) {
+      return { error: 'subjects.errors.invalidId' };
+    }
     await db
       .updateTable('subjects')
       .set(result.values)
@@ -518,7 +602,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
     if (!Number.isInteger(id) || id <= 0) {
       return { error: 'classes.errors.invalidId' };
     }
-    await db.deleteFrom('classes').where('id', '=', id).execute();
+    await db
+      .deleteFrom('classes')
+      .where('id', '=', id)
+      .where('school_id', '=', schoolId)
+      .execute();
     return { success: true as const, intent };
   }
 
@@ -627,6 +715,15 @@ export async function action({ request, params }: ActionFunctionArgs) {
         }
         throw error;
       }
+      const existing = await db
+        .selectFrom('classes')
+        .select('id')
+        .where('id', '=', id)
+        .where('school_id', '=', schoolId)
+        .executeTakeFirst();
+      if (!existing) {
+        return { error: 'classes.errors.invalidId' };
+      }
       classId = id;
     }
     await replaceClassAssociations(classId, associations.branchIds, associations.programIds);
@@ -641,16 +738,10 @@ export default function SchoolDetailPage() {
   const loaderData = useLoaderData<typeof loader>();
   const actionData = useActionData<typeof action>();
   const deleteFetcher = useFetcher<typeof action>();
+  const examDeleteFetcher = useFetcher<typeof action>();
   const classDeleteFetcher = useFetcher<typeof action>();
   const programDeleteFetcher = useFetcher<typeof action>();
   const branchDeleteFetcher = useFetcher<typeof action>();
-  const [schoolModalOpened, { open: openSchoolModal, close: closeSchoolModal }] = useDisclosure(false);
-  const [schoolName, setSchoolName] = useState('');
-  const [schoolExpireDate, setSchoolExpireDate] = useState<string | null>(null);
-  const [schoolMultiBranch, setSchoolMultiBranch] = useState<YesNo>('no');
-  const [schoolMultiProgram, setSchoolMultiProgram] = useState<YesNo>('no');
-  const [schoolAddress, setSchoolAddress] = useState('');
-  const [schoolLogo, setSchoolLogo] = useState('');
   const [modalOpened, { open: openModal, close: closeModal }] = useDisclosure(false);
   const [modalMode, setModalMode] = useState<'create' | 'edit'>('create');
   const [selectedStudyYear, setSelectedStudyYear] = useState<StudyYearRow | null>(null);
@@ -658,6 +749,11 @@ export default function SchoolDetailPage() {
   const [yearName, setYearName] = useState('');
   const [firstSemesterDate, setFirstSemesterDate] = useState<string | null>(null);
   const [secondSemesterDate, setSecondSemesterDate] = useState<string | null>(null);
+  const [examModalOpened, { open: openExamModal, close: closeExamModal }] = useDisclosure(false);
+  const [examModalMode, setExamModalMode] = useState<'create' | 'edit'>('create');
+  const [selectedExam, setSelectedExam] = useState<ExamRow | null>(null);
+  const [examName, setExamName] = useState('');
+  const [examPercent, setExamPercent] = useState('');
   const [classModalOpened, { open: openClassModal, close: classCloseModal }] = useDisclosure(false);
   const [classModalMode, setClassModalMode] = useState<'create' | 'edit'>('create');
   const [selectedClass, setSelectedClass] = useState<ClassRow | null>(null);
@@ -686,6 +782,7 @@ export default function SchoolDetailPage() {
 
   const school = loaderData.school;
   const studyYears = loaderData.studyYears;
+  const exams = loaderData.exams;
   const classes = loaderData.classes;
   const subjects = loaderData.subjects;
   const programs = loaderData.programs;
@@ -695,9 +792,9 @@ export default function SchoolDetailPage() {
     if (!actionData || !('success' in actionData) || !actionData.success) {
       return;
     }
-    if (actionData.intent === 'updateSchool') {
-      closeSchoolModal();
-      notify.success(t('schools.notify.update'));
+    if (actionData.intent === 'createExam' || actionData.intent === 'updateExam') {
+      closeExamModal();
+      notify.success(t(actionData.intent === 'createExam' ? 'exams.notify.create' : 'exams.notify.update'));
     } else if (actionData.intent === 'createYear' || actionData.intent === 'updateYear') {
       closeModal();
       notify.success(t(actionData.intent === 'createYear' ? 'studyYears.notify.create' : 'studyYears.notify.update'));
@@ -719,7 +816,7 @@ export default function SchoolDetailPage() {
     branchCloseModal,
     classCloseModal,
     closeModal,
-    closeSchoolModal,
+    closeExamModal,
     closeSubjectModal,
     programCloseModal,
     t,
@@ -738,6 +835,14 @@ export default function SchoolDetailPage() {
     }
     notify.success(t('studyYears.notify.delete'));
   }, [deleteFetcher.data]);
+
+  useEffect(() => {
+    const data = examDeleteFetcher.data;
+    if (!data || !('success' in data) || !data.success || data.intent !== 'deleteExam') {
+      return;
+    }
+    notify.success(t('exams.notify.delete'));
+  }, [examDeleteFetcher.data, t]);
 
   useEffect(() => {
     const data = classDeleteFetcher.data;
@@ -763,16 +868,6 @@ export default function SchoolDetailPage() {
     notify.success(t('branches.notify.delete'));
   }, [branchDeleteFetcher.data]);
 
-  function startSchoolEdit() {
-    setSchoolName(school.name);
-    setSchoolExpireDate(school.expire_date);
-    setSchoolMultiBranch(school.multi_branch);
-    setSchoolMultiProgram(school.multi_program);
-    setSchoolAddress(school.address ?? '');
-    setSchoolLogo(school.logo ?? '');
-    openSchoolModal();
-  }
-
   function startCreateYear() {
     setModalMode('create');
     setSelectedStudyYear(null);
@@ -781,6 +876,31 @@ export default function SchoolDetailPage() {
     setFirstSemesterDate(null);
     setSecondSemesterDate(null);
     openModal();
+  }
+
+  function startCreateExam() {
+    setExamModalMode('create');
+    setSelectedExam(null);
+    setExamName('');
+    setExamPercent('');
+    openExamModal();
+  }
+
+  function startEditExam(exam: ExamRow) {
+    setExamModalMode('edit');
+    setSelectedExam(exam);
+    setExamName(exam.name);
+    setExamPercent(String(exam.percent));
+    openExamModal();
+  }
+
+  async function startDeleteExam(exam: ExamRow) {
+    if (await confirmAction(t('exams.confirm.title'), t('exams.confirm.message'))) {
+      examDeleteFetcher.submit(
+        { intent: 'deleteExam', id: String(exam.id) },
+        { method: 'post' },
+      );
+    }
   }
 
   function startEditYear(studyYear: StudyYearRow) {
@@ -940,16 +1060,19 @@ export default function SchoolDetailPage() {
         <Stack gap="md">
           <Group justify="space-between" align="center">
             <Title order={4}>{t('schools.columnName')}</Title>
-            <Tooltip label={t('schools.edit')}>
-              <ActionIcon
-                variant="subtle"
-                color="blue"
-                aria-label={t('schools.edit')}
-                onClick={startSchoolEdit}
-              >
-                <IconEdit size={17} />
-              </ActionIcon>
-            </Tooltip>
+            {loaderData.canEditSchool && (
+              <Tooltip label={t('schools.edit')}>
+                <ActionIcon
+                  component={Link}
+                  to={`/dashboard/schools/form/${school.id}`}
+                  variant="subtle"
+                  color="blue"
+                  aria-label={t('schools.edit')}
+                >
+                  <IconEdit size={17} />
+                </ActionIcon>
+              </Tooltip>
+            )}
           </Group>
           <Group align="flex-start" gap="lg" wrap="wrap">
             {school.logo && (
@@ -969,6 +1092,9 @@ export default function SchoolDetailPage() {
               <Text size="lg" fw={500}>{school.name}</Text>
               <Group gap="lg" wrap="wrap">
                 <Text size="sm">
+                  {t('schools.adminEmailLabel')}: {school.admin_email || '—'}
+                </Text>
+                <Text size="sm">
                   {t('schools.columnExpireDate')}: {school.expire_date || '—'}
                 </Text>
                 <Text size="sm">
@@ -985,6 +1111,76 @@ export default function SchoolDetailPage() {
               </Group>
             </Stack>
           </Group>
+        </Stack>
+      </Paper>
+
+      <Paper withBorder radius="sm" p={0}>
+        <Stack gap="md" p="md">
+          <Group justify="space-between" align="flex-start">
+            <Box>
+              <Text size="sm" c="dimmed" mb={4}>
+                {t('exams.title')}
+              </Text>
+            </Box>
+            <ActionIcon
+              size={42}
+              variant="light"
+              aria-label={t('exams.add')}
+              onClick={startCreateExam}
+            >
+              <IconPlus size={20} />
+            </ActionIcon>
+          </Group>
+          <Table verticalSpacing="sm" horizontalSpacing="md">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>{t('exams.columnName')}</Table.Th>
+                <Table.Th>{t('exams.columnPercent')}</Table.Th>
+                <Table.Th w={100}>{t('exams.actionsColumn')}</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {exams.map((exam) => (
+                <Table.Tr key={exam.id}>
+                  <Table.Td>{exam.name}</Table.Td>
+                  <Table.Td>{exam.percent}%</Table.Td>
+                  <Table.Td>
+                    <Group gap={4} wrap="nowrap">
+                      <Tooltip label={t('exams.edit')}>
+                        <ActionIcon
+                          variant="subtle"
+                          color="blue"
+                          aria-label={t('exams.edit')}
+                          onClick={() => startEditExam(exam)}
+                        >
+                          <IconEdit size={17} />
+                        </ActionIcon>
+                      </Tooltip>
+                      <Tooltip label={t('exams.delete')}>
+                        <ActionIcon
+                          variant="subtle"
+                          color="red"
+                          aria-label={t('exams.delete')}
+                          onClick={() => startDeleteExam(exam)}
+                        >
+                          <IconTrash size={17} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+              {exams.length === 0 && (
+                <Table.Tr>
+                  <Table.Td colSpan={3}>
+                    <Text ta="center" c="dimmed" py="xl">
+                      {t('exams.empty')}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              )}
+            </Table.Tbody>
+          </Table>
         </Stack>
       </Paper>
 
@@ -1330,6 +1526,54 @@ export default function SchoolDetailPage() {
       </Paper>
 
       <Modal
+        opened={examModalOpened}
+        onClose={closeExamModal}
+        title={examModalMode === 'edit' ? t('exams.edit') : t('exams.add')}
+        centered
+        size="md"
+      >
+        <Form method="post">
+          <Stack gap="md">
+            <input
+              type="hidden"
+              name="intent"
+              value={examModalMode === 'edit' ? 'updateExam' : 'createExam'}
+            />
+            {examModalMode === 'edit' && selectedExam && (
+              <input type="hidden" name="id" value={selectedExam.id} />
+            )}
+            <TextInput
+              label={t('exams.nameLabel')}
+              name="name"
+              value={examName}
+              onChange={(event) => setExamName(event.currentTarget.value)}
+              required
+              autoFocus
+            />
+            <TextInput
+              label={t('exams.percentLabel')}
+              name="percent"
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              value={examPercent}
+              onChange={(event) => setExamPercent(event.currentTarget.value)}
+              required
+            />
+            <Group justify="flex-start" mt="sm">
+              <Button type="submit" loading={isSaving}>
+                {examModalMode === 'edit' ? t('exams.saveEdit') : t('exams.saveCreate')}
+              </Button>
+              <Button variant="default" onClick={closeExamModal} type="button">
+                {t('exams.cancel')}
+              </Button>
+            </Group>
+          </Stack>
+        </Form>
+      </Modal>
+
+      <Modal
         opened={modalOpened}
         onClose={closeModal}
         title={modalMode === 'edit' ? t('studyYears.editTitle') : t('studyYears.add')}
@@ -1634,81 +1878,6 @@ export default function SchoolDetailPage() {
         </Form>
       </Modal>
 
-      <Modal
-        opened={schoolModalOpened}
-        onClose={closeSchoolModal}
-        title={t('schools.edit')}
-        centered
-        size="md"
-      >
-        <Form method="post">
-          <Stack gap="md">
-            <input type="hidden" name="intent" value="updateSchool" />
-            <TextInput
-              label={t('schools.columnName')}
-              name="name"
-              value={schoolName}
-              onChange={(event) => setSchoolName(event.currentTarget.value)}
-              required
-              autoFocus
-            />
-            <DateInput
-              label={t('schools.expireDateLabel')}
-              name="expire_date"
-              valueFormat="YYYY-MM-DD"
-              value={schoolExpireDate}
-              onChange={setSchoolExpireDate}
-              clearable
-            />
-            <Select
-              label={t('schools.multiBranchLabel')}
-              name="multi_branch"
-              data={[
-                { value: 'no', label: t('schools.no') },
-                { value: 'yes', label: t('schools.yes') },
-              ]}
-              value={schoolMultiBranch}
-              onChange={(value) => {
-                if (value && isYesNo(value)) setSchoolMultiBranch(value);
-              }}
-              allowDeselect={false}
-            />
-            <Select
-              label={t('schools.multiProgramLabel')}
-              name="multi_program"
-              data={[
-                { value: 'no', label: t('schools.no') },
-                { value: 'yes', label: t('schools.yes') },
-              ]}
-              value={schoolMultiProgram}
-              onChange={(value) => {
-                if (value && isYesNo(value)) setSchoolMultiProgram(value);
-              }}
-              allowDeselect={false}
-            />
-            <TextInput
-              label={t('schools.addressLabel')}
-              name="address"
-              value={schoolAddress}
-              onChange={(event) => setSchoolAddress(event.currentTarget.value)}
-            />
-            <TextInput
-              label={t('schools.logoLabel')}
-              name="logo"
-              value={schoolLogo}
-              onChange={(event) => setSchoolLogo(event.currentTarget.value)}
-            />
-            <Group justify="flex-start" mt="sm">
-              <Button type="submit" loading={isSaving}>
-                {t('schools.saveEdit')}
-              </Button>
-              <Button variant="default" onClick={closeSchoolModal} type="button">
-                {t('schools.cancel')}
-              </Button>
-            </Group>
-          </Stack>
-        </Form>
-      </Modal>
     </Stack>
   );
 }

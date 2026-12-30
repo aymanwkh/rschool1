@@ -1,4 +1,4 @@
-import { Form, redirect, useActionData, useNavigation } from 'react-router';
+import { Form, Link, redirect, useActionData, useNavigation } from 'react-router';
 import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import {
   Container,
@@ -15,11 +15,10 @@ import { IconAlertCircle } from '@tabler/icons-react';
 import bcrypt from 'bcryptjs';
 import { useTranslation } from 'react-i18next';
 import { db } from '../db.server';
-import { createUserSession, getUserSession } from '../session.server';
+import { createUserSession, hasUserSession } from '../session.server';
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const session = await getUserSession(request);
-  if (session.has('userId')) {
+  if (await hasUserSession(request)) {
     return redirect('/dashboard');
   }
   return null;
@@ -36,15 +35,15 @@ export async function action({ request }: ActionFunctionArgs) {
 
   const user = await db
     .selectFrom('users')
-    .select(['id', 'password_hash'])
-    .where((eb) => eb.or([eb('username', '=', login), eb('email', '=', login.toLowerCase())]))
+    .select(['id', 'password_hash', 'role', 'school_id'])
+    .where('username', '=', login)
     .executeTakeFirst();
 
   if (!user || !user.password_hash || !(await bcrypt.compare(password, user.password_hash))) {
     return { error: 'login.error.invalid' };
   }
 
-  return createUserSession(user.id, '/dashboard');
+  return createUserSession(user, '/dashboard');
 }
 
 export default function LoginPage() {
@@ -82,6 +81,9 @@ export default function LoginPage() {
               />
               <Button type="submit" fullWidth mt="sm" loading={isSubmitting}>
                 {t('login.submit')}
+              </Button>
+              <Button component={Link} to="/signup" variant="subtle" fullWidth>
+                {t('signup.link')}
               </Button>
             </Stack>
           </Form>

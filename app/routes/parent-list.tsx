@@ -5,7 +5,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { IconPlus, IconSearch } from '@tabler/icons-react';
 import { db } from '~/db.server';
-import { requireUserId } from '~/session.server';
+import { requireRole } from '~/session.server';
 
 interface ParentListItem {
   id: number;
@@ -63,13 +63,16 @@ async function loadParentsPage({ page: requestedPage, query }: { page: number; q
 type ParentsPageData = Awaited<ReturnType<typeof loadParentsPage>>;
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  await requireUserId(request);
+  const user = await requireRole(request, ['system_admin', 'editor', 'viewer']);
   const url = new URL(request.url);
-  return loadParentsPage({ page: 1, query: url.searchParams.get('q') ?? '' });
+  return {
+    ...(await loadParentsPage({ page: 1, query: url.searchParams.get('q') ?? '' })),
+    canCreate: user.role !== 'viewer',
+  };
 }
 
 export async function action({ request }: ActionFunctionArgs) {
-  await requireUserId(request);
+  await requireRole(request, ['system_admin', 'editor', 'viewer']);
   const formData = await request.formData();
   if (formData.get('intent') !== 'load-more') {
     return { error: 'parents.errors.unknownIntent' };
@@ -137,9 +140,11 @@ export default function ParentsPage() {
     <Stack gap="lg" py="sm">
       <Group justify="space-between" align="flex-end" wrap="wrap" gap="md">
         <Text size="sm" c="dimmed">{t('parents.title')}</Text>
-        <Button component={Link} to="/dashboard/parents/new" leftSection={<IconPlus size={17} />}>
-          {t('parents.add')}
-        </Button>
+        {loaderData.canCreate && (
+          <Button component={Link} to="/dashboard/parents/new" leftSection={<IconPlus size={17} />}>
+            {t('parents.add')}
+          </Button>
+        )}
       </Group>
 
       <Paper withBorder radius="sm" p={0}>
