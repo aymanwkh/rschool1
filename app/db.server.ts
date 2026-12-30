@@ -71,10 +71,18 @@ export interface StudyYearTable {
   school_id: number;
 }
 
+export type SubjectType = 'single' | 'group';
+
 export interface SubjectTable {
   id: Generated<number>;
   name: string;
   school_id: number;
+  subject_type: SubjectType;
+}
+
+export interface SubjectDetailTable {
+  master_subject_id: number;
+  detail_subject_id: number;
 }
 
 export interface RegistrationTable {
@@ -129,6 +137,7 @@ export interface DatabaseSchema {
   students: StudentTable;
   study_years: StudyYearTable;
   subjects: SubjectTable;
+  subject_details: SubjectDetailTable;
   registration: RegistrationTable;
   schools: SchoolTable;
   programs: ProgramTable;
@@ -232,7 +241,17 @@ const SUBJECTS_TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS subjects (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    school_id INTEGER NOT NULL REFERENCES schools(id)
+    school_id INTEGER NOT NULL REFERENCES schools(id),
+    subject_type TEXT NOT NULL DEFAULT 'single' CHECK (subject_type IN ('single', 'group'))
+  );
+`;
+
+const SUBJECT_DETAILS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS subject_details (
+    master_subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    detail_subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    PRIMARY KEY (master_subject_id, detail_subject_id),
+    CHECK (master_subject_id <> detail_subject_id)
   );
 `;
 
@@ -740,6 +759,13 @@ if (!classesTableSql || !/UNIQUE\s*\(\s*(?:setting_id|school_id)\s*,\s*code\s*\)
 }
 
 sqliteDb.exec(SUBJECTS_TABLE_SQL);
+
+if (!columnNames('subjects').includes('subject_type')) {
+  sqliteDb.exec(
+    "ALTER TABLE subjects ADD COLUMN subject_type TEXT NOT NULL DEFAULT 'single' CHECK (subject_type IN ('single', 'group'))",
+  );
+}
+sqliteDb.exec(SUBJECT_DETAILS_TABLE_SQL);
 
 // Rename legacy setting_id column to school_id in study_years, classes, and subjects
 for (const table of ['study_years', 'classes', 'subjects']) {

@@ -72,6 +72,9 @@ interface ClassRow {
 interface SubjectRow {
   id: number;
   name: string;
+  subject_type: 'single' | 'group';
+  detailIds: number[];
+  detailSubjects: { id: number; name: string }[];
 }
 
 interface ProgramRow {
@@ -99,7 +102,16 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
   if (!school) {
     throw new Response('Not Found', { status: 404 });
   }
-  const [studyYears, classRows, subjects, programs, branches, classBranchRows, classProgramRows] = await Promise.all([
+  const [
+    studyYears,
+    classRows,
+    subjectRows,
+    subjectDetailRows,
+    programs,
+    branches,
+    classBranchRows,
+    classProgramRows,
+  ] = await Promise.all([
     db
       .selectFrom('study_years')
       .select(['id', 'year_no', 'name', 'first_semester_date', 'second_semester_date'])
@@ -114,9 +126,22 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
       .execute(),
     db
       .selectFrom('subjects')
-      .select(['id', 'name'])
+      .select(['id', 'name', 'subject_type'])
       .where('school_id', '=', school.id)
       .orderBy('name', 'asc')
+      .execute(),
+    db
+      .selectFrom('subject_details')
+      .innerJoin('subjects as master', 'master.id', 'subject_details.master_subject_id')
+      .innerJoin('subjects as detail', 'detail.id', 'subject_details.detail_subject_id')
+      .select([
+        'subject_details.master_subject_id as master_subject_id',
+        'subject_details.detail_subject_id as detail_subject_id',
+        'detail.name as detail_name',
+      ])
+      .where('master.school_id', '=', school.id)
+      .where('detail.school_id', '=', school.id)
+      .orderBy('detail.name', 'asc')
       .execute(),
     db
       .selectFrom('programs')
@@ -159,6 +184,21 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     ...row,
     branchIds: branchIdsByClass.get(row.id) ?? [],
     programIds: programIdsByClass.get(row.id) ?? [],
+  }));
+  const detailIdsByMaster = new Map<number, number[]>();
+  const detailNamesByMaster = new Map<number, { id: number; name: string }[]>();
+  for (const row of subjectDetailRows) {
+    const ids = detailIdsByMaster.get(row.master_subject_id) ?? [];
+    ids.push(row.detail_subject_id);
+    detailIdsByMaster.set(row.master_subject_id, ids);
+    const details = detailNamesByMaster.get(row.master_subject_id) ?? [];
+    details.push({ id: row.detail_subject_id, name: row.detail_name });
+    detailNamesByMaster.set(row.master_subject_id, details);
+  }
+  const subjects: SubjectRow[] = subjectRows.map((row) => ({
+    ...row,
+    detailIds: detailIdsByMaster.get(row.id) ?? [],
+    detailSubjects: detailNamesByMaster.get(row.id) ?? [],
   }));
   return { school, studyYears, classes, subjects, programs, branches };
 }
@@ -228,6 +268,7 @@ async function readScopedClassValues(formData: FormData, expectedSchoolId: numbe
 async function readScopedSubjectValues(formData: FormData, expectedSchoolId: number) {
   const name = String(formData.get('name') || '').trim();
   const schoolIdText = String(formData.get('school_id') || '').trim();
+  const subjectTypeText = String(formData.get('subject_type') || 'single').trim();
   if (!name || !schoolIdText) {
     return { error: 'subjects.errors.required' as const };
   }
@@ -238,7 +279,46 @@ async function readScopedSubjectValues(formData: FormData, expectedSchoolId: num
   if (schoolId !== expectedSchoolId) {
     return { error: 'subjects.errors.invalidSetting' as const };
   }
-  return { values: { name, school_id: schoolId } };
+  if (subjectTypeText !== 'single' && subjectTypeText !== 'group') {
+    return { error: 'subjects.errors.invalidType' as const };
+  }
+
+  let detailIds: number[] = [];
+  if (subjectTypeText === 'group') {
+    const parsed = parseIdList(String(formData.get('detail_subject_ids') || '[]'), 'subjects.errors.invalidDetails');
+    if ('error' in parsed) {
+      return parsed;
+    }
+    detailIds = parsed.ids;
+    if (detailIds.length === 0) {
+      return { error: 'subjects.errors.detailsRequired' as const };
+    }
+    const validDetails = await db
+      .selectFrom('subjects')
+      .select('id')
+      .where('id', 'in', detailIds)
+      .where('school_id', '=', schoolId)
+      .where('subject_type', '=', 'single')
+      .execute();
+    if (validDetails.length !== detailIds.length) {
+      return { error: 'subjects.errors.invalidDetails' as const };
+    }
+  }
+
+  return {
+    values: { name, school_id: schoolId, subject_type: subjectTypeText as 'single' | 'group' },
+    detailIds,
+  };
+}
+
+async function replaceSubjectDetails(subjectId: number, detailIds: number[]) {
+  await db.deleteFrom('subject_details').where('master_subject_id', '=', subjectId).execute();
+  if (detailIds.length > 0) {
+    await db
+      .insertInto('subject_details')
+      .values(detailIds.map((detail_subject_id) => ({ master_subject_id: subjectId, detail_subject_id })))
+      .execute();
+  }
 }
 
 function parseIdList(raw: string, error: string) {
@@ -399,7 +479,24 @@ export async function action({ request, params }: ActionFunctionArgs) {
       return result;
     }
     if (intent === 'createSubject') {
-      await db.insertInto('subjects').values(result.values).execute();
+      await db.transaction().execute(async (trx) => {
+        const inserted = await trx
+          .insertInto('subjects')
+          .values(result.values)
+          .returning('id')
+          .executeTakeFirstOrThrow();
+        if (result.detailIds.length > 0) {
+          await trx
+            .insertInto('subject_details')
+            .values(
+              result.detailIds.map((detail_subject_id) => ({
+                master_subject_id: inserted.id,
+                detail_subject_id,
+              })),
+            )
+            .execute();
+        }
+      });
       return { success: true as const, intent };
     }
     const id = Number(formData.get('id'));
@@ -412,6 +509,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
       .where('id', '=', id)
       .where('school_id', '=', schoolId)
       .execute();
+    await replaceSubjectDetails(id, result.detailIds);
     return { success: true as const, intent };
   }
 
@@ -572,6 +670,8 @@ export default function SchoolDetailPage() {
   const [subjectModalMode, setSubjectModalMode] = useState<'create' | 'edit'>('create');
   const [selectedSubject, setSelectedSubject] = useState<SubjectRow | null>(null);
   const [subjectName, setSubjectName] = useState('');
+  const [subjectType, setSubjectType] = useState<'single' | 'group'>('single');
+  const [subjectDetailIds, setSubjectDetailIds] = useState<string[]>([]);
   const [programModalOpened, { open: openProgramModal, close: programCloseModal }] = useDisclosure(false);
   const [programModalMode, setProgramModalMode] = useState<'create' | 'edit'>('create');
   const [selectedProgram, setSelectedProgram] = useState<ProgramRow | null>(null);
@@ -728,6 +828,8 @@ export default function SchoolDetailPage() {
     setSubjectModalMode('create');
     setSelectedSubject(null);
     setSubjectName('');
+    setSubjectType('single');
+    setSubjectDetailIds([]);
     openSubjectModal();
   }
 
@@ -735,6 +837,8 @@ export default function SchoolDetailPage() {
     setSubjectModalMode('edit');
     setSelectedSubject(subject);
     setSubjectName(subject.name);
+    setSubjectType(subject.subject_type);
+    setSubjectDetailIds(subject.detailIds.map(String));
     openSubjectModal();
   }
 
@@ -1042,6 +1146,8 @@ export default function SchoolDetailPage() {
             <Table.Thead>
               <Table.Tr>
                 <Table.Th>{t('subjects.columnName')}</Table.Th>
+                <Table.Th>{t('subjects.columnType')}</Table.Th>
+                <Table.Th>{t('subjects.columnDetails')}</Table.Th>
                 <Table.Th w={100}>{t('subjects.actionsColumn')}</Table.Th>
               </Table.Tr>
             </Table.Thead>
@@ -1049,6 +1155,14 @@ export default function SchoolDetailPage() {
               {subjects.map((subject) => (
                 <Table.Tr key={subject.id}>
                   <Table.Td>{subject.name}</Table.Td>
+                  <Table.Td>
+                    {t(subject.subject_type === 'group' ? 'subjects.typeGroup' : 'subjects.typeSingle')}
+                  </Table.Td>
+                  <Table.Td>
+                    {subject.detailSubjects.length > 0
+                      ? subject.detailSubjects.map((detail) => detail.name).join('، ')
+                      : '—'}
+                  </Table.Td>
                   <Table.Td>
                     <Tooltip label={t('subjects.edit')}>
                       <ActionIcon
@@ -1065,7 +1179,7 @@ export default function SchoolDetailPage() {
               ))}
               {subjects.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={2}>
+                  <Table.Td colSpan={4}>
                     <Text ta="center" c="dimmed" py="xl">
                       {t('subjects.empty')}
                     </Text>
@@ -1383,6 +1497,7 @@ export default function SchoolDetailPage() {
               <input type="hidden" name="id" value={selectedSubject.id} />
             )}
             <input type="hidden" name="school_id" value={String(school.id)} />
+            <input type="hidden" name="detail_subject_ids" value={JSON.stringify(subjectDetailIds)} />
             <TextInput
               label={t('subjects.nameLabel')}
               name="name"
@@ -1391,6 +1506,42 @@ export default function SchoolDetailPage() {
               required
               autoFocus
             />
+            <Select
+              label={t('subjects.typeLabel')}
+              name="subject_type"
+              data={[
+                { value: 'single', label: t('subjects.typeSingle') },
+                { value: 'group', label: t('subjects.typeGroup') },
+              ]}
+              value={subjectType}
+              onChange={(value) => {
+                if (value === 'single' || value === 'group') {
+                  setSubjectType(value);
+                  if (value === 'single') setSubjectDetailIds([]);
+                }
+              }}
+              allowDeselect={false}
+            />
+            {subjectType === 'group' && (
+              <MultiSelect
+                label={t('subjects.detailsLabel')}
+                placeholder={t('subjects.detailsPlaceholder')}
+                data={subjects
+                  .filter(
+                    (item) => item.subject_type === 'single' && item.id !== selectedSubject?.id,
+                  )
+                  .map((item) => ({
+                    value: String(item.id),
+                    label: item.name,
+                  }))}
+                value={subjectDetailIds}
+                onChange={setSubjectDetailIds}
+                searchable
+                clearable
+                nothingFoundMessage={t('classes.nothingFound')}
+                required
+              />
+            )}
             <Group justify="flex-start" mt="sm">
               <Button type="submit" loading={isSaving}>
                 {subjectModalMode === 'edit' ? t('subjects.saveEdit') : t('subjects.saveCreate')}
