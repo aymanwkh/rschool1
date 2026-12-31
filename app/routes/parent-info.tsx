@@ -6,7 +6,7 @@ import { db } from '~/db.server';
 import { requireRole } from '~/session.server';
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-  const user = await requireRole(request, ['system_admin', 'editor', 'viewer']);
+  const isValidRole = await requireRole(request, ['system_admin', 'editor', 'viewer']);
   const parentId = Number(params.parentId);
   if (!Number.isInteger(parentId) || parentId <= 0) {
     throw new Response('Not Found', { status: 404 });
@@ -79,7 +79,7 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
     class_name: latestByStudent.get(student.id)?.class_name ?? '-',
   }));
 
-  return { parent, students, canEdit: user.role !== 'viewer' };
+  return { parent, students, canEdit: isValidRole};
 }
 
 export default function ParentPage() {

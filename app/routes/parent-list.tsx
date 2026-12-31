@@ -63,11 +63,11 @@ async function loadParentsPage({ page: requestedPage, query }: { page: number; q
 type ParentsPageData = Awaited<ReturnType<typeof loadParentsPage>>;
 
 export async function loader({ request }: LoaderFunctionArgs) {
-  const user = await requireRole(request, ['system_admin', 'editor', 'viewer']);
+  const isValidRole = await requireRole(request, ['system_admin', 'editor', 'viewer']);
   const url = new URL(request.url);
   return {
     ...(await loadParentsPage({ page: 1, query: url.searchParams.get('q') ?? '' })),
-    canCreate: user.role !== 'viewer',
+    canCreate: isValidRole,
   };
 }
 

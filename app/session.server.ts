@@ -1,4 +1,4 @@
-import { createCookieSessionStorage, redirect } from 'react-router';
+import { createContext, createCookieSessionStorage, redirect, type MiddlewareFunction } from 'react-router';
 
 const sessionStorage = createCookieSessionStorage({
   cookie: {
@@ -57,19 +57,16 @@ export async function requireUser(request: Request): Promise<SessionUser> {
   return user;
 }
 
-export async function requireUserId(request: Request): Promise<number> {
-  return (await requireUser(request)).userId;
-}
-
 export async function requireRole(
   request: Request,
   allowedRoles: readonly UserRole[],
-): Promise<SessionUser> {
-  const user = await requireUser(request);
-  if (!allowedRoles.includes(user.role)) {
+): Promise<boolean | Response> {
+  const session = await sessionStorage.getSession(request.headers.get('Cookie'));
+  const role = session.get('role');
+  if (!allowedRoles.includes(role)) {
     throw new Response('Forbidden', { status: 403 });
   }
-  return user;
+  return true;
 }
 
 export async function createUserSession(
@@ -91,10 +88,23 @@ export async function createUserSession(
 }
 
 export async function logout(request: Request) {
-  const session = await getUserSession(request);
+  const session = await sessionStorage.getSession(request.headers.get('Cookie'));
   return redirect('/login', {
     headers: {
       'Set-Cookie': await sessionStorage.destroySession(session),
     },
   });
 }
+
+export const userContext = createContext<SessionUser | null>(null);
+export const requireAuthMiddleware: MiddlewareFunction = async (
+  { request, context },
+  next,
+) => {
+  const user = readSessionUser(await getUserSession(request));
+  if (!user) {
+    throw redirect('/login');
+  }
+  context.set(userContext, user);
+  return next();
+};

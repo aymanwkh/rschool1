@@ -1,6 +1,5 @@
 import { useState, useMemo } from 'react';
 import { Form, Link, Outlet, redirect, useLocation, useLoaderData } from 'react-router';
-import type { ActionFunctionArgs, LoaderFunctionArgs } from 'react-router';
 import {
   AppShell,
   Avatar,
@@ -31,8 +30,10 @@ import {
   IconSettings,
 } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
-import { logout, requireUser } from '~/session.server';
+import { db } from '~/db.server';
+import { logout, requireAuthMiddleware, userContext } from '~/session.server';
 import type { UserRole } from '~/session.server';
+import type { Route } from "./+types/dashboard";
 
 interface NavItem {
   label: string;
@@ -48,7 +49,13 @@ const NAV_DATA: NavItem[] = [
     label: 'dashboard.home',
     to: '/dashboard',
     icon: <IconFolder size={18} />,
-    roles: ['system_admin', 'manager', 'editor', 'viewer'],
+    roles: ['system_admin', 'manager'],
+    children: [
+      { label: 'dashboard.studyYears', to: '/dashboard/study-years' },
+      { label: 'dashboard.classes', to: '/dashboard/classes' },
+      { label: 'dashboard.subjects', to: '/dashboard/subjects' },
+      { label: 'dashboard.exams', to: '/dashboard/exams' },
+    ],
   },
   {
     label: 'dashboard.users',
@@ -79,23 +86,25 @@ const NAV_DATA: NavItem[] = [
   },
 ];
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  const user = await requireUser(request);
-  const pathname = new URL(request.url).pathname.replace(/\/$/, '');
-  if (pathname === '/dashboard' && user.role !== 'system_admin') {
-    if (user.role === 'manager') {
-      if (user.schoolId === null) {
-        throw new Response('Forbidden', { status: 403 });
-      }
-      return redirect(`/dashboard/schools/${user.schoolId}`);
-    }
-    return redirect('/dashboard/parents');
+export const middleware = [requireAuthMiddleware];
+
+export async function loader({ request, context }: Route.LoaderArgs) {
+  const sessionUser = context.get(userContext);
+
+  const account = await db
+    .selectFrom('users')
+    .select('username')
+    .where('id', '=', sessionUser!.userId)
+    .executeTakeFirst();
+
+  if (!account) {
+    return logout(request);
   }
-  return { role: user.role, schoolId: user.schoolId };
+
+  return { ...sessionUser, username: account.username };
 }
 
-export async function action({ request }: ActionFunctionArgs) {
-  await requireUser(request);
+export async function action({ request }: Route.ActionArgs) {
   const formData = await request.formData();
   const intent = String(formData.get('intent') || '');
 
@@ -108,7 +117,7 @@ export async function action({ request }: ActionFunctionArgs) {
 
 export default function DashboardLayout() {
   const { t } = useTranslation();
-  const { role, schoolId } = useLoaderData<typeof loader>();
+  const user = useLoaderData<typeof loader>();
   const [navOpened, { toggle: toggleNav }] = useDisclosure();
   const [search, setSearch] = useState('');
   const location = useLocation();
@@ -117,18 +126,13 @@ export default function DashboardLayout() {
     () =>
       NAV_DATA.filter(
         (item) =>
-          item.roles.includes(role) &&
-          (role !== 'manager' || item.label !== 'dashboard.schools' || schoolId !== null),
+          item.roles.includes(user.role!)
       ).map((item) => ({
         ...item,
-        to:
-          role === 'manager' && item.label === 'dashboard.schools' && schoolId !== null
-            ? `/dashboard/schools/${schoolId}`
-            : item.to,
         label: t(item.label),
         children: item.children?.map((child) => ({ ...child, label: t(child.label) })),
       })),
-    [role, schoolId, t],
+    [user, t],
   );
 
   // Filter 2-level navigation items by search term
@@ -175,11 +179,11 @@ export default function DashboardLayout() {
                 <UnstyledButton>
                   <Group gap="xs">
                     <Avatar color="blue" radius="xl" size="sm">
-                      أح
+                      {user.username.replace(/\s+/g, '').slice(0, 2).toUpperCase()}
                     </Avatar>
                     <Box visibleFrom="xs">
                       <Text size="sm" fw={500} lh={1}>
-                        أحمد محمد
+                        {user.username}
                       </Text>
                       <Text size="xs" c="dimmed">
                         {t('dashboard.status.connected')}
